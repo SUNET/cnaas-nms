@@ -85,7 +85,7 @@ def commits_out_of_sync(repo_type: RepoType = RepoType.TEMPLATES) -> tuple[Optio
         local_repo = Repo(local_repo_path)
 
         # Make sure we have up-to-date remote refs
-        local_repo.remote().fetch()
+        local_repo.remote().fetch(kill_after_timeout=10)
 
         branch_name = local_repo.active_branch.name
 

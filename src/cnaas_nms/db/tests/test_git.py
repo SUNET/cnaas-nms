@@ -1,4 +1,6 @@
+import socket
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from typing import Set, Tuple
 from unittest.mock import MagicMock, patch
 
@@ -92,6 +94,18 @@ class GitTests(unittest.TestCase):
 
         self.assertIsNone(ahead)
         self.assertIsNone(behind)
+
+
+def test_commits_out_of_sync_unresponsive_remote(tmp_path, monkeypatch):
+    """commits_out_of_sync gives up on a remote that accepts connections but never answers"""
+    monkeypatch.setattr(app_settings, "TEMPLATES_LOCAL", str(tmp_path))
+    with ThreadPoolExecutor(max_workers=1) as executor, socket.create_server(("127.0.0.1", 0)) as server:
+        # The kernel completes the TCP handshake into the listen backlog; nothing ever reads or answers
+        Repo.init(tmp_path).create_remote("origin", f"http://127.0.0.1:{server.getsockname()[1]}/repo.git")
+
+        result = executor.submit(commits_out_of_sync, RepoType.TEMPLATES).result(timeout=30)
+
+    assert result == (None, None)
 
 
 if __name__ == "__main__":

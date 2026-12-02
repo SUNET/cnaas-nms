@@ -231,6 +231,8 @@ def log_request(response):
     if "/auth/" in request.url:
         user = "User: unauthenticated, "
         url = request.url.split("?", 1)[0]  # don't log query params like code etc for auth requests
+    elif "Authorization" not in request.headers:
+        user = "User: unauthenticated, "
     elif request.method in ["GET", "POST", "PUT", "DELETE", "PATCH"]:
         try:
             if auth_settings.OIDC_ENABLED:

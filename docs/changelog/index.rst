@@ -9,6 +9,10 @@ New features:
  - Optional error reporting to Sentry, enabled by configuring a DSN (#584)
  - Added FirmwareDriver and plugin system for firmware management to be able to support firmware upgrade on multiple platforms (#641)
 
+Changes:
+ - Skip the token lookup when logging requests without a token (#649)
+ - Bound the remote fetch for the repository commits ahead/behind (#648)
+
 Bug fixes:
 
  - exec-pre-app runs once in the uWSGI master, before the workers fork, so a half-written repository.yml can no longer leave the API answering 500 (#637)

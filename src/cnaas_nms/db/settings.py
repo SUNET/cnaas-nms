@@ -2,9 +2,11 @@ import hashlib
 import importlib
 import logging
 import os
+import pickle
 import re
 import threading
 import types
+from enum import Enum
 from ipaddress import ip_interface
 from pathlib import Path
 from types import ModuleType
@@ -159,8 +161,11 @@ def _make_hashable(obj: Any) -> Any:
 
     elif isinstance(obj, Device):
         # If device use only the fields that are relevant
-        device_dict = obj.as_dict()
-        return tuple((k, _make_hashable(device_dict[k])) for k in sorted(device_dict) if k in _DEVICE_FILTER_FIELDS)
+        device_fields = {field: getattr(obj, field) for field in _DEVICE_FILTER_FIELDS}
+        return tuple(
+            (field, _make_hashable(value.name if isinstance(value, Enum) else value))
+            for field, value in sorted(device_fields.items())
+        )
 
     elif isinstance(obj, (naming.Naming, naming._ItemUnit)):
         return tuple((k, _make_hashable(obj.__dict__[k])) for k in sorted(obj.__dict__))
@@ -173,6 +178,12 @@ def _make_hashable(obj: Any) -> Any:
 
 
 class NMSRedisLRU(RedisLRU):
+    def __getitem__(self, key):
+        result = self.client.get(key)
+        if result is None:
+            raise KeyError(key)
+        return pickle.loads(result)
+
     def _decorator_key(self, func: types.FunctionType, *args, **kwargs):
         """
         Generate a hashable cache key for RedisLRU,
@@ -1648,10 +1659,9 @@ def get_device_primary_groups(no_cache: bool = False) -> Dict[str, str]:
     with redis_session() as redis:  # type: ignore
         if not redis.exists("device_primary_group"):
             update_device_primary_groups()
-    if no_cache:
-        update_device_primary_groups()
-    device_primary_group: dict = {}
-    with redis_session() as redis:  # type: ignore
+        if no_cache:
+            update_device_primary_groups()
+        device_primary_group: dict = {}
         try:
             device_primary_group = redis.hgetall("device_primary_group")
         except Exception as e:

@@ -10,6 +10,7 @@ New features:
  - Added FirmwareDriver and plugin system for firmware management to be able to support firmware upgrade on multiple platforms (#641)
 
 Changes:
+
  - Skip the token lookup when logging requests without a token (#649)
  - Bound the remote fetch for the repository commits ahead/behind (#648)
 

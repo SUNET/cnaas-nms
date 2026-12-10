@@ -265,6 +265,7 @@ def _refresh_repo_task_settings(job_id: Optional[int] = None) -> str:
 
     try:
         rebuild_settings_cache()
+        apply_arch_changes(arch_snapshot)
     except SettingsSyntaxError as e:
         logger.error("Error in settings repo configuration: {}".format(e))
         if repo_checkout_working(RepoType.SETTINGS):
@@ -290,7 +291,6 @@ def _refresh_repo_task_settings(job_id: Optional[int] = None) -> str:
             repo_save_working_commit(RepoType.SETTINGS, local_repo.head.commit.hexsha)
         except Exception as e:  # noqa: F401
             logger.error("Could not save last working commit: {}".format(e))
-        apply_arch_changes(arch_snapshot)
     logger.info("Files changed in settings repository: {}".format(changed_files or "None"))
     updated_devtypes, updated_hostnames = settings_syncstatus(updated_settings=changed_files)
     logger.info(

@@ -2,7 +2,7 @@ from git import InvalidGitRepositoryError, NoSuchPathError
 
 from cnaas_nms.app_settings import app_settings
 
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 __version_info__ = tuple([field for field in __version__.split(".")])
 __api_version__ = "v1.0"
 

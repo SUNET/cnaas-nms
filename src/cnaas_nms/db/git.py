@@ -32,6 +32,7 @@ from cnaas_nms.db.settings import (
     get_settings,
     rebuild_settings_cache,
 )
+from cnaas_nms.devicehandler.os_specifics.arista_models import apply_arch_changes, snapshot_detected_arch
 from cnaas_nms.devicehandler.sync_history import add_sync_event
 from cnaas_nms.scheduler.thread_data import set_thread_data
 from cnaas_nms.tools.event import add_event
@@ -258,6 +259,8 @@ def _refresh_repo_task_settings(job_id: Optional[int] = None) -> str:
     logger = get_logger()
     local_repo_path = app_settings.SETTINGS_LOCAL
     remote_repo_path = app_settings.SETTINGS_REMOTE
+    # Must be taken before the repo is updated, since settings are cached
+    arch_snapshot = snapshot_detected_arch()
     ret, changed_files = _refresh_repo_task(local_repo_path, remote_repo_path)
 
     try:
@@ -287,6 +290,7 @@ def _refresh_repo_task_settings(job_id: Optional[int] = None) -> str:
             repo_save_working_commit(RepoType.SETTINGS, local_repo.head.commit.hexsha)
         except Exception as e:  # noqa: F401
             logger.error("Could not save last working commit: {}".format(e))
+        apply_arch_changes(arch_snapshot)
     logger.info("Files changed in settings repository: {}".format(changed_files or "None"))
     updated_devtypes, updated_hostnames = settings_syncstatus(updated_settings=changed_files)
     logger.info(

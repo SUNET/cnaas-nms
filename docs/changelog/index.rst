@@ -12,7 +12,7 @@ New features:
 Changes:
 
  - Skip the token lookup when logging requests without a token (#649)
- - Bound the remote fetch for the repository commits ahead/behind (#648)
+ - Bound the remote fetch for the repository commits ahead/behind to avoid API slowness for unresponsive git servers (#648)
 
 Bug fixes:
 

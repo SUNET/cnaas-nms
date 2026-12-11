@@ -36,6 +36,15 @@ def test_snapshot_detected_arch():
         }
 
 
+def test_snapshot_detected_arch_skips_unreadable_settings():
+    devs = [make_dev("eosa", CpuArchitecture.X86_64), make_dev("eosb", CpuArchitecture.ARM64)]
+    with (
+        patch.object(arista_models, "sqla_session", make_session(devs)),
+        patch.object(arista_models, "detect_arch", side_effect=[Exception("settings missing"), CpuArchitecture.ARM64]),
+    ):
+        assert arista_models.snapshot_detected_arch() == {"eosb": CpuArchitecture.ARM64}
+
+
 def test_apply_arch_changes_resets_only_changed():
     changed = make_dev("eosa", CpuArchitecture.X86_64)
     unchanged = make_dev("eosb", CpuArchitecture.ARM64)

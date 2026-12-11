@@ -111,7 +111,9 @@ def test_commits_out_of_sync_unresponsive_remote(tmp_path, monkeypatch):
     assert result == (None, None)
 
 
-@pytest.mark.parametrize("error_type", [SettingsSyntaxError, VlanConflictError, AccessListGenerationError, WorktreeError])
+@pytest.mark.parametrize(
+    "error_type", [SettingsSyntaxError, VlanConflictError, AccessListGenerationError, WorktreeError]
+)
 def test_refresh_settings_rolls_back_arch_validation_error(monkeypatch, error_type):
     snapshot = {"eos": None}
     calls = MagicMock()

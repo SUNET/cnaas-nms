@@ -118,10 +118,30 @@ def snapshot_detected_arch() -> dict[str, Optional[CpuArchitecture]]:
 
     Should be called before settings are updated, so that the result can be
     compared with apply_arch_changes after the settings update.
+
+    Devices where the old settings can not be read (missing or invalid settings
+    repository) are left out of the snapshot, so their persisted cpu_arch is
+    preserved. This must not raise, since that would prevent the settings
+    repository from being cloned or updated to a working state.
     """
+    logger = get_logger()
+    snapshot: dict[str, Optional[CpuArchitecture]] = {}
+    skipped_hostnames: list[str] = []
     with sqla_session() as session:
         devices = session.query(Device).filter(Device.platform == "eos").filter(Device.cpu_arch.isnot(None)).all()
-        return {dev.hostname: detect_arch(dev) for dev in devices}
+        for dev in devices:
+            try:
+                snapshot[dev.hostname] = detect_arch(dev)
+            except Exception as e:
+                logger.debug("Could not detect cpu_arch for {} from old settings: {}".format(dev.hostname, e))
+                skipped_hostnames.append(dev.hostname)
+    if skipped_hostnames:
+        logger.warning(
+            "Could not read old settings for {} device(s), their cpu_arch will be preserved: {}".format(
+                len(skipped_hostnames), ", ".join(skipped_hostnames)
+            )
+        )
+    return snapshot
 
 
 def apply_arch_changes(snapshot: dict[str, Optional[CpuArchitecture]]) -> list[str]:

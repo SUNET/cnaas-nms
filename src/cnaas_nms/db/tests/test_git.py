@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from git import Repo
 
+import cnaas_nms.db.git as db_git
 from cnaas_nms.app_settings import app_settings
 from cnaas_nms.db.device import DeviceType
 from cnaas_nms.db.git import (
@@ -17,7 +18,9 @@ from cnaas_nms.db.git import (
     repo_save_working_commit,
     template_syncstatus,
 )
+from cnaas_nms.db.git_worktrees import WorktreeError
 from cnaas_nms.db.session import redis_session
+from cnaas_nms.db.settings import AccessListGenerationError, SettingsSyntaxError, VlanConflictError
 
 
 @pytest.mark.integration
@@ -106,6 +109,67 @@ def test_commits_out_of_sync_unresponsive_remote(tmp_path, monkeypatch):
         result = executor.submit(commits_out_of_sync, RepoType.TEMPLATES).result(timeout=30)
 
     assert result == (None, None)
+
+
+@pytest.mark.parametrize(
+    "error_type", [SettingsSyntaxError, VlanConflictError, AccessListGenerationError, WorktreeError]
+)
+def test_refresh_settings_rolls_back_arch_validation_error(monkeypatch, error_type):
+    snapshot = {"eos": None}
+    calls = MagicMock()
+    monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: snapshot)
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", {"global/base_system.yml"}))
+    monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
+    monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
+    monkeypatch.setattr(db_git, "repo_checkout_working", calls.checkout)
+    monkeypatch.setattr(db_git, "repo_save_working_commit", calls.save)
+    calls.apply.side_effect = error_type("invalid settings")
+    calls.checkout.return_value = True
+
+    with pytest.raises(error_type, match="invalid settings"):
+        db_git._refresh_repo_task_settings()
+
+    assert calls.mock_calls == [
+        unittest.mock.call.rebuild(),
+        unittest.mock.call.apply(snapshot),
+        unittest.mock.call.checkout(RepoType.SETTINGS),
+        unittest.mock.call.rebuild(),
+    ]
+
+
+def test_refresh_settings_applies_arch_changes_before_saving_commit(monkeypatch):
+    snapshot = {"eos": None}
+    calls = MagicMock()
+    monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: snapshot)
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", {"global/base_system.yml"}))
+    monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
+    monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
+    monkeypatch.setattr(db_git, "Repo", lambda path: MagicMock(head=MagicMock(commit=MagicMock(hexsha="new"))))
+    monkeypatch.setattr(db_git, "repo_save_working_commit", calls.save)
+    monkeypatch.setattr(db_git, "settings_syncstatus", lambda **kwargs: ([], []))
+    monkeypatch.setattr(db_git, "sqla_session", MagicMock())
+
+    assert db_git._refresh_repo_task_settings() == "updated"
+    assert calls.mock_calls == [
+        unittest.mock.call.rebuild(),
+        unittest.mock.call.apply(snapshot),
+        unittest.mock.call.save(RepoType.SETTINGS, "new"),
+    ]
+
+
+def test_refresh_settings_skips_arch_changes_without_changed_files(monkeypatch):
+    calls = MagicMock()
+    monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: {"eos": None})
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("Already up to date", set()))
+    monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
+    monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
+    monkeypatch.setattr(db_git, "Repo", lambda path: MagicMock(head=MagicMock(commit=MagicMock(hexsha="new"))))
+    monkeypatch.setattr(db_git, "repo_save_working_commit", calls.save)
+    monkeypatch.setattr(db_git, "settings_syncstatus", lambda **kwargs: ([], []))
+    monkeypatch.setattr(db_git, "sqla_session", MagicMock())
+
+    assert db_git._refresh_repo_task_settings() == "Already up to date"
+    calls.apply.assert_not_called()
 
 
 if __name__ == "__main__":

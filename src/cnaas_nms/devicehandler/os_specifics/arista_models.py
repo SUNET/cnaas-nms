@@ -1,10 +1,9 @@
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
-from cnaas_nms.db.device import CpuArchitecture
+from cnaas_nms.db.device import CpuArchitecture, Device
+from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_settings
-
-if TYPE_CHECKING:
-    from cnaas_nms.db.device import Device
+from cnaas_nms.tools.log import get_logger
 
 # List of models that require/prefer 32bit images
 # All other models and all future models should use 64bit images according to Arista SE
@@ -85,7 +84,7 @@ models_arm = [
 ]
 
 
-def detect_arch(dev: "Device") -> Optional[CpuArchitecture]:
+def detect_arch(dev: Device) -> Optional[CpuArchitecture]:
     """Get architecture type for an Arista device.
 
     Checks device settings for additional 32bit or ARM model overrides.
@@ -112,3 +111,59 @@ def detect_arch(dev: "Device") -> Optional[CpuArchitecture]:
         return CpuArchitecture.ARM64
     else:
         return CpuArchitecture.X86_64
+
+
+def snapshot_detected_arch() -> dict[str, Optional[CpuArchitecture]]:
+    """Get detect_arch result for all EOS devices that have a persisted cpu_arch.
+
+    Should be called before settings are updated, so that the result can be
+    compared with apply_arch_changes after the settings update.
+
+    Devices where the old settings can not be read (missing or invalid settings
+    repository) are left out of the snapshot, so their persisted cpu_arch is
+    preserved. This must not raise, since that would prevent the settings
+    repository from being cloned or updated to a working state.
+    """
+    logger = get_logger()
+    snapshot: dict[str, Optional[CpuArchitecture]] = {}
+    skipped_hostnames: list[str] = []
+    with sqla_session() as session:
+        devices = session.query(Device).filter(Device.platform == "eos").filter(Device.cpu_arch.isnot(None)).all()
+        for dev in devices:
+            try:
+                snapshot[dev.hostname] = detect_arch(dev)
+            except Exception as e:
+                logger.debug("Could not detect cpu_arch for {} from old settings: {}".format(dev.hostname, e))
+                skipped_hostnames.append(dev.hostname)
+    if skipped_hostnames:
+        logger.warning(
+            "Could not read old settings for {} device(s), their cpu_arch will be preserved: {}".format(
+                len(skipped_hostnames), ", ".join(skipped_hostnames)
+            )
+        )
+    return snapshot
+
+
+def apply_arch_changes(snapshot: dict[str, Optional[CpuArchitecture]]) -> list[str]:
+    """Reset cpu_arch to None for devices where detect_arch result changed since snapshot.
+
+    The cpu_arch will then be detected again the next time facts are updated.
+    Returns list of hostnames that were reset.
+    """
+    logger = get_logger()
+    reset_hostnames: list[str] = []
+    if not snapshot:
+        return reset_hostnames
+    with sqla_session() as session:
+        devices = session.query(Device).filter(Device.hostname.in_(list(snapshot.keys()))).all()
+        for dev in devices:
+            if detect_arch(dev) != snapshot[dev.hostname]:
+                dev.cpu_arch = None
+                reset_hostnames.append(dev.hostname)
+    if reset_hostnames:
+        logger.info(
+            "Reset cpu_arch after settings update for devices where detected architecture changed: {}".format(
+                ", ".join(reset_hostnames)
+            )
+        )
+    return reset_hostnames

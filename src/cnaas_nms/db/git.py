@@ -265,7 +265,8 @@ def _refresh_repo_task_settings(job_id: Optional[int] = None) -> str:
 
     try:
         rebuild_settings_cache()
-        apply_arch_changes(arch_snapshot)
+        if changed_files:
+            apply_arch_changes(arch_snapshot)
     except SettingsSyntaxError as e:
         logger.error("Error in settings repo configuration: {}".format(e))
         if repo_checkout_working(RepoType.SETTINGS):

@@ -118,7 +118,7 @@ def test_refresh_settings_rolls_back_arch_validation_error(monkeypatch, error_ty
     snapshot = {"eos": None}
     calls = MagicMock()
     monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: snapshot)
-    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", set()))
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", {"global/base_system.yml"}))
     monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
     monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
     monkeypatch.setattr(db_git, "repo_checkout_working", calls.checkout)
@@ -141,7 +141,7 @@ def test_refresh_settings_applies_arch_changes_before_saving_commit(monkeypatch)
     snapshot = {"eos": None}
     calls = MagicMock()
     monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: snapshot)
-    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", set()))
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", {"global/base_system.yml"}))
     monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
     monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
     monkeypatch.setattr(db_git, "Repo", lambda path: MagicMock(head=MagicMock(commit=MagicMock(hexsha="new"))))
@@ -155,6 +155,21 @@ def test_refresh_settings_applies_arch_changes_before_saving_commit(monkeypatch)
         unittest.mock.call.apply(snapshot),
         unittest.mock.call.save(RepoType.SETTINGS, "new"),
     ]
+
+
+def test_refresh_settings_skips_arch_changes_without_changed_files(monkeypatch):
+    calls = MagicMock()
+    monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: {"eos": None})
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("Already up to date", set()))
+    monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
+    monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
+    monkeypatch.setattr(db_git, "Repo", lambda path: MagicMock(head=MagicMock(commit=MagicMock(hexsha="new"))))
+    monkeypatch.setattr(db_git, "repo_save_working_commit", calls.save)
+    monkeypatch.setattr(db_git, "settings_syncstatus", lambda **kwargs: ([], []))
+    monkeypatch.setattr(db_git, "sqla_session", MagicMock())
+
+    assert db_git._refresh_repo_task_settings() == "Already up to date"
+    calls.apply.assert_not_called()
 
 
 if __name__ == "__main__":

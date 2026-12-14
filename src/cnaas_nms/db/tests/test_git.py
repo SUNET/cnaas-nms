@@ -21,6 +21,7 @@ from cnaas_nms.db.git import (
 from cnaas_nms.db.git_worktrees import WorktreeError
 from cnaas_nms.db.session import redis_session
 from cnaas_nms.db.settings import AccessListGenerationError, SettingsSyntaxError, VlanConflictError
+from cnaas_nms.db.vlan_references import VlanReferenceError
 
 
 @pytest.mark.integration
@@ -118,7 +119,7 @@ def test_refresh_settings_rolls_back_arch_validation_error(monkeypatch, error_ty
     snapshot = {"eos": None}
     calls = MagicMock()
     monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: snapshot)
-    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", {"global/base_system.yml"}))
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args, **kwargs: ("updated", {"global/base_system.yml"}))
     monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
     monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
     monkeypatch.setattr(db_git, "repo_checkout_working", calls.checkout)
@@ -141,7 +142,7 @@ def test_refresh_settings_applies_arch_changes_before_saving_commit(monkeypatch)
     snapshot = {"eos": None}
     calls = MagicMock()
     monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: snapshot)
-    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("updated", {"global/base_system.yml"}))
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args, **kwargs: ("updated", {"global/base_system.yml"}))
     monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
     monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
     monkeypatch.setattr(db_git, "Repo", lambda path: MagicMock(head=MagicMock(commit=MagicMock(hexsha="new"))))
@@ -160,7 +161,7 @@ def test_refresh_settings_applies_arch_changes_before_saving_commit(monkeypatch)
 def test_refresh_settings_skips_arch_changes_without_changed_files(monkeypatch):
     calls = MagicMock()
     monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: {"eos": None})
-    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args: ("Already up to date", set()))
+    monkeypatch.setattr(db_git, "_refresh_repo_task", lambda *args, **kwargs: ("Already up to date", set()))
     monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
     monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
     monkeypatch.setattr(db_git, "Repo", lambda path: MagicMock(head=MagicMock(commit=MagicMock(hexsha="new"))))
@@ -170,6 +171,107 @@ def test_refresh_settings_skips_arch_changes_without_changed_files(monkeypatch):
 
     assert db_git._refresh_repo_task_settings() == "Already up to date"
     calls.apply.assert_not_called()
+
+
+def _make_remote_and_clone(tmp_path):
+    remote = Repo.init(tmp_path / "remote", initial_branch="main")
+    (tmp_path / "remote" / "global").mkdir()
+    (tmp_path / "remote" / "global" / "base_system.yml").write_text("a: 1\n")
+    remote.index.add(["global/base_system.yml"])
+    remote.index.commit("initial")
+    local = Repo.clone_from(str(tmp_path / "remote"), str(tmp_path / "local"))
+    (tmp_path / "remote" / "global" / "vxlans.yml").write_text("vxlans: {}\n")
+    remote.index.add(["global/vxlans.yml"])
+    remote.index.commit("add vxlans")
+    return remote, local
+
+
+def test_refresh_repo_task_before_merge_called_with_incoming_files(tmp_path):
+    remote, local = _make_remote_and_clone(tmp_path)
+    seen = []
+
+    def before_merge(incoming_files):
+        seen.append((set(incoming_files), local.head.commit.hexsha))
+
+    old_head = local.head.commit.hexsha
+    _, changed_files = db_git._refresh_repo_task(
+        str(tmp_path / "local"), str(tmp_path / "remote") + "#main", before_merge=before_merge
+    )
+
+    assert seen == [({"global/vxlans.yml"}, old_head)]
+    assert local.head.commit.hexsha == remote.head.commit.hexsha
+    assert changed_files == {"global/vxlans.yml"}
+
+
+def test_refresh_repo_task_without_before_merge_pulls(tmp_path):
+    remote, local = _make_remote_and_clone(tmp_path)
+
+    _, changed_files = db_git._refresh_repo_task(str(tmp_path / "local"), str(tmp_path / "remote") + "#main")
+
+    assert local.head.commit.hexsha == remote.head.commit.hexsha
+    assert changed_files == {"global/vxlans.yml"}
+
+
+@pytest.mark.parametrize(
+    "incoming_files,expect_check",
+    [({"global/vxlans.yml"}, True), ({"devices/sw1/interfaces.yml"}, False)],
+)
+def test_refresh_settings_vlan_reference_check_gated(monkeypatch, incoming_files, expect_check):
+    calls = MagicMock()
+    calls.find.return_value = {}
+
+    def fake_refresh(*args, before_merge=None):
+        before_merge(incoming_files)
+        return "updated", incoming_files
+
+    monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: {})
+    monkeypatch.setattr(db_git, "_refresh_repo_task", fake_refresh)
+    monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
+    monkeypatch.setattr(db_git, "find_broken_vlan_references", calls.find)
+    monkeypatch.setattr(db_git, "check_new_broken_vlan_references", calls.check)
+    monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
+    monkeypatch.setattr(db_git, "Repo", lambda path: MagicMock(head=MagicMock(commit=MagicMock(hexsha="new"))))
+    monkeypatch.setattr(db_git, "repo_save_working_commit", calls.save)
+    monkeypatch.setattr(db_git, "settings_syncstatus", lambda **kwargs: ([], []))
+    monkeypatch.setattr(db_git, "sqla_session", MagicMock())
+
+    assert db_git._refresh_repo_task_settings() == "updated"
+    if expect_check:
+        calls.check.assert_called_once_with({})
+    else:
+        calls.find.assert_not_called()
+        calls.check.assert_not_called()
+
+
+def test_refresh_settings_rolls_back_on_new_broken_vlan_reference(monkeypatch):
+    calls = MagicMock()
+    calls.find.return_value = {}
+    calls.check.side_effect = VlanReferenceError("vlan removed")
+    calls.checkout.return_value = True
+
+    def fake_refresh(*args, before_merge=None):
+        before_merge({"global/vxlans.yml"})
+        return "updated", {"global/vxlans.yml"}
+
+    monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: {})
+    monkeypatch.setattr(db_git, "_refresh_repo_task", fake_refresh)
+    monkeypatch.setattr(db_git, "rebuild_settings_cache", calls.rebuild)
+    monkeypatch.setattr(db_git, "find_broken_vlan_references", calls.find)
+    monkeypatch.setattr(db_git, "check_new_broken_vlan_references", calls.check)
+    monkeypatch.setattr(db_git, "apply_arch_changes", calls.apply)
+    monkeypatch.setattr(db_git, "repo_checkout_working", calls.checkout)
+    monkeypatch.setattr(db_git, "repo_save_working_commit", calls.save)
+
+    with pytest.raises(VlanReferenceError, match="vlan removed"):
+        db_git._refresh_repo_task_settings()
+
+    assert calls.mock_calls == [
+        unittest.mock.call.find(),
+        unittest.mock.call.rebuild(),
+        unittest.mock.call.check({}),
+        unittest.mock.call.checkout(RepoType.SETTINGS),
+        unittest.mock.call.rebuild(),
+    ]
 
 
 if __name__ == "__main__":

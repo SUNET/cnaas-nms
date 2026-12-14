@@ -1,0 +1,113 @@
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from cnaas_nms.db import vlan_references
+from cnaas_nms.db.device import DeviceType
+from cnaas_nms.db.vlan_references import (
+    VlanReferenceError,
+    check_new_broken_vlan_references,
+    find_broken_vlan_references,
+    vlan_references_affected,
+)
+
+VXLANS = {
+    "student_vxlan": {"vlan_id": 500, "vlan_name": "STUDENT"},
+    "staff_vxlan": {"vlan_id": 501, "vlan_name": "STAFF"},
+}
+
+
+def make_dev(hostname, device_type):
+    dev = MagicMock()
+    dev.hostname = hostname
+    dev.device_type = device_type
+    return dev
+
+
+def make_intf(name, data):
+    intf = MagicMock()
+    intf.name = name
+    intf.data = data
+    return intf
+
+
+def make_session(devices, access_interfaces):
+    session = MagicMock()
+    session.query.return_value.filter.return_value.filter.return_value.all.return_value = devices
+    session.query.return_value.filter.return_value.all.return_value = access_interfaces
+
+    @contextmanager
+    def _session():
+        yield session
+
+    return _session
+
+
+@pytest.mark.parametrize(
+    "changed_files,expected",
+    [
+        ({"global/vxlans.yml"}, True),
+        ({"devices/sw1/vxlans.yml"}, True),
+        ({"global/groups.yml"}, True),
+        ({"devices/sw1/interfaces.yml", "global/base_system.yml"}, False),
+        (set(), False),
+    ],
+)
+def test_vlan_references_affected(changed_files, expected):
+    assert vlan_references_affected(changed_files) == expected
+
+
+def test_find_broken_access_references():
+    dev = make_dev("eosaccess", DeviceType.ACCESS)
+    interfaces = [
+        make_intf("Ethernet1", {"untagged_vlan": 500, "tagged_vlan_list": [501, 502]}),
+        make_intf("Ethernet2", {"untagged_vlan": 600}),
+        make_intf("Ethernet3", {"untagged_vlan": "STAFF", "tagged_vlan_list": ["student_vxlan"]}),
+        make_intf("Ethernet4", None),
+    ]
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], interfaces)),
+        patch.object(vlan_references, "get_settings", return_value=({"vxlans": VXLANS}, {})),
+    ):
+        assert find_broken_vlan_references() == {"eosaccess": {("Ethernet1", 502), ("Ethernet2", 600)}}
+
+
+def test_find_broken_dist_references_skips_ranges():
+    dev = make_dev("eosdist", DeviceType.DIST)
+    settings = {
+        "vxlans": VXLANS,
+        "interfaces": [
+            {"name": "Ethernet1", "untagged_vlan": 500, "tagged_vlan_list": [501, "1-10", 700]},
+            {"name": "Ethernet2", "tagged_vlan_groups": ["all"]},
+        ],
+    }
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], [])),
+        patch.object(vlan_references, "get_settings", return_value=(settings, {})),
+    ):
+        assert find_broken_vlan_references() == {"eosdist": {("Ethernet1", 700)}}
+
+
+def test_find_broken_skips_unreadable_settings():
+    dev = make_dev("eosdist", DeviceType.DIST)
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], [])),
+        patch.object(vlan_references, "get_settings", side_effect=Exception("settings missing")),
+    ):
+        assert find_broken_vlan_references() == {}
+
+
+def test_check_new_broken_raises_only_for_new():
+    before = {"eosaccess": {("Ethernet2", 600)}}
+    after = {"eosaccess": {("Ethernet2", 600), ("Ethernet1", 501)}}
+    with patch.object(vlan_references, "find_broken_vlan_references", return_value=after):
+        with pytest.raises(VlanReferenceError, match="eosaccess Ethernet1 VLAN 501") as exc:
+            check_new_broken_vlan_references(before)
+    assert "600" not in str(exc.value)
+
+
+def test_check_new_broken_allows_existing():
+    before = {"eosaccess": {("Ethernet2", 600)}}
+    with patch.object(vlan_references, "find_broken_vlan_references", return_value=before):
+        check_new_broken_vlan_references(before)

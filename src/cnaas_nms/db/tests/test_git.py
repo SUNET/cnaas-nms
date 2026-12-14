@@ -1,3 +1,4 @@
+import contextlib
 import socket
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -272,6 +273,67 @@ def test_refresh_settings_rolls_back_on_new_broken_vlan_reference(monkeypatch):
         unittest.mock.call.checkout(RepoType.SETTINGS),
         unittest.mock.call.rebuild(),
     ]
+
+
+def test_refresh_settings_rejected_commit_is_validated_again(tmp_path, monkeypatch):
+    """A rejected commit must be validated again on next refresh, and not be saved as working"""
+    remote = Repo.init(tmp_path / "remote", initial_branch="main")
+    remote_dir = tmp_path / "remote" / "global"
+    remote_dir.mkdir()
+
+    def remote_commit(files: dict, message: str) -> str:
+        for name, content in files.items():
+            (remote_dir / name).write_text(content)
+        remote.index.add([f"global/{name}" for name in files])
+        return remote.index.commit(message).hexsha
+
+    commit_a = remote_commit({"vxlans.yml": "vlan: 500\n"}, "A")
+    local = Repo.clone_from(str(tmp_path / "remote"), str(tmp_path / "local"), branch="main")
+
+    redis_data = {}
+    redis = MagicMock()
+    redis.get.side_effect = redis_data.get
+    redis.set.side_effect = redis_data.__setitem__
+
+    @contextlib.contextmanager
+    def fake_redis_session():
+        yield redis
+
+    def fake_check(before):
+        if "removed" in (tmp_path / "local" / "global" / "vxlans.yml").read_text():
+            raise VlanReferenceError("vlan removed")
+
+    calls = MagicMock()
+    calls.find.return_value = {}
+    calls.check.side_effect = fake_check
+    calls.syncstatus.return_value = ([], [])
+    monkeypatch.setattr(app_settings, "SETTINGS_LOCAL", str(tmp_path / "local"))
+    monkeypatch.setattr(app_settings, "SETTINGS_REMOTE", str(tmp_path / "remote") + "#main")
+    monkeypatch.setattr(db_git, "redis_session", fake_redis_session)
+    monkeypatch.setattr(db_git, "snapshot_detected_arch", lambda: {})
+    monkeypatch.setattr(db_git, "apply_arch_changes", MagicMock())
+    monkeypatch.setattr(db_git, "rebuild_settings_cache", MagicMock())
+    monkeypatch.setattr(db_git, "find_broken_vlan_references", calls.find)
+    monkeypatch.setattr(db_git, "check_new_broken_vlan_references", calls.check)
+    monkeypatch.setattr(db_git, "settings_syncstatus", calls.syncstatus)
+    monkeypatch.setattr(db_git, "sqla_session", MagicMock())
+    repo_save_working_commit(RepoType.SETTINGS, commit_a)
+
+    remote_commit({"vxlans.yml": "vlan: removed\n"}, "B")
+    for _ in range(2):
+        with pytest.raises(VlanReferenceError):
+            db_git._refresh_repo_task_settings()
+        assert local.head.commit.hexsha == commit_a
+        assert not local.head.is_detached
+        assert redis_data["SETTINGS_working_commit"] == commit_a
+        assert (tmp_path / "local" / "global" / "vxlans.yml").read_text() == "vlan: 500\n"
+    assert calls.find.call_count == 2
+
+    commit_c = remote_commit({"vxlans.yml": "vlan: 500\n", "base_system.yml": "a: 1\n"}, "C")
+    db_git._refresh_repo_task_settings()
+    assert local.head.commit.hexsha == commit_c
+    assert redis_data["SETTINGS_working_commit"] == commit_c
+    calls.syncstatus.assert_called_once_with(updated_settings={"global/base_system.yml"})
 
 
 if __name__ == "__main__":

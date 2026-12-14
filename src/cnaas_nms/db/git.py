@@ -212,7 +212,12 @@ def repo_checkout_working(repo_type: RepoType, dry_run: bool = False) -> bool:
         raise ValueError("Invalid repository")
 
     local_repo = Repo(local_repo_path)
-    local_repo.head.reference = local_repo.commit(hexsha)  # type: ignore
+    if local_repo.head.is_detached:
+        local_repo.head.reference = local_repo.commit(hexsha)  # type: ignore
+    else:
+        # Move the branch back as well, so that changes in rejected commits are seen
+        # as incoming again on the next refresh and validated again
+        local_repo.head.reference.commit = local_repo.commit(hexsha)  # type: ignore
     local_repo.head.reset(index=True, working_tree=True)
     return True
 

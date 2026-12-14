@@ -98,7 +98,7 @@ def test_find_broken_dist_references_skips_ranges():
     settings = {
         "vxlans": VXLANS,
         "interfaces": [
-            {"name": "Ethernet1", "untagged_vlan": 500, "tagged_vlan_list": [501, "1-10", 700]},
+            {"name": "Ethernet1", "untagged_vlan": 500, "tagged_vlan_list": [501, "1-10", 700, "GUEST-WIFI"]},
             {"name": "Ethernet2", "tagged_vlan_groups": ["all"]},
         ],
     }
@@ -106,7 +106,7 @@ def test_find_broken_dist_references_skips_ranges():
         patch.object(vlan_references, "sqla_session", make_session([dev], [])),
         patch.object(vlan_references, "get_settings", return_value=(settings, {})),
     ):
-        assert find_broken_vlan_references() == {"eosdist": {("Ethernet1", 700)}}
+        assert find_broken_vlan_references() == {"eosdist": {("Ethernet1", 700), ("Ethernet1", "GUEST-WIFI")}}
 
 
 def test_find_broken_mirror_uses_peer_interfaces():

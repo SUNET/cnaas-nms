@@ -1,4 +1,5 @@
-from typing import List, Optional, Union
+import re
+from typing import List, Optional, TypeGuard
 
 from cnaas_nms.db.device import Device, DeviceState, DeviceType
 from cnaas_nms.db.helper import find_mgmtdomain_peer
@@ -7,7 +8,7 @@ from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_settings
 from cnaas_nms.tools.log import get_logger
 
-VlanRef = tuple[str, Union[int, str]]
+VlanRef = tuple[str, int | str]
 BrokenVlanRefs = dict[str, set[VlanRef]]
 
 # Changed files with these names can make existing VLAN references invalid
@@ -20,6 +21,7 @@ ACCESS_CONFIGTYPE_VLAN_FIELDS: dict[InterfaceConfigType, tuple[str, ...]] = {
     InterfaceConfigType.ACCESS_TAGGED: ("untagged_vlan", "tagged_vlan_list"),
 }
 ALL_VLAN_FIELDS = ("untagged_vlan", "tagged_vlan_list")
+VLAN_RANGE_RE = re.compile(r"^\d+-\d+$")
 
 
 class VlanReferenceError(Exception):
@@ -58,27 +60,30 @@ def resolve_vlanid_list(vlan_name_list: List[str], vxlans: dict) -> List[int]:
     return ret
 
 
-def _vlan_exists(vlan: Union[int, str], vxlans: dict) -> bool:
+def _vlan_exists(vlan: int | str, vxlans: dict) -> bool:
     if isinstance(vlan, int):
         return any(vxlan_data.get("vlan_id") == vlan for vxlan_data in vxlans.values())
     return resolve_vlanid(vlan, vxlans) is not None
 
 
-def _interface_vlans(intf_data: Optional[dict], fields: tuple[str, ...] = ALL_VLAN_FIELDS) -> list[Union[int, str]]:
+def _is_vlan_ref(vlan: object) -> TypeGuard[int | str]:
+    """VLAN ID or name, ranges like "1-10" are not single references"""
+    if isinstance(vlan, bool):
+        return False
+    return isinstance(vlan, int) or (isinstance(vlan, str) and not VLAN_RANGE_RE.match(vlan))
+
+
+def _interface_vlans(intf_data: Optional[dict], fields: tuple[str, ...] = ALL_VLAN_FIELDS) -> list[int | str]:
     """Get untagged_vlan and tagged_vlan_list entries in fields, ranges like "1-10" are skipped"""
     if not intf_data:
         return []
-    vlans: list[Union[int, str]] = []
+    vlans: list[int | str] = []
     untagged_vlan = intf_data.get("untagged_vlan")
-    if "untagged_vlan" in fields and isinstance(untagged_vlan, (int, str)) and not isinstance(untagged_vlan, bool):
+    if "untagged_vlan" in fields and _is_vlan_ref(untagged_vlan):
         vlans.append(untagged_vlan)
     tagged_vlan_list = intf_data.get("tagged_vlan_list")
     if "tagged_vlan_list" in fields and isinstance(tagged_vlan_list, list):
-        for vlan in tagged_vlan_list:
-            if isinstance(vlan, int) and not isinstance(vlan, bool):
-                vlans.append(vlan)
-            elif isinstance(vlan, str) and "-" not in vlan:
-                vlans.append(vlan)
+        vlans.extend(vlan for vlan in tagged_vlan_list if _is_vlan_ref(vlan))
     return vlans
 
 

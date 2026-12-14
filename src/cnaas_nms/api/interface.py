@@ -11,13 +11,13 @@ from cnaas_nms.db.interface import Interface, InterfaceConfigType
 from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_settings
 from cnaas_nms.db.settings_fields import InterfaceDescription
+from cnaas_nms.db.vlan_references import resolve_vlanid, resolve_vlanid_list
 from cnaas_nms.devicehandler.interface_state import (
     BOUNCE_INTERVAL_MAX,
     BOUNCE_INTERVAL_MIN,
     bounce_interfaces,
     get_interface_states,
 )
-from cnaas_nms.devicehandler.sync_devices import resolve_vlanid, resolve_vlanid_list
 from cnaas_nms.devicehandler.sync_history import add_sync_event
 from cnaas_nms.tools.security import get_identity, login_required
 from cnaas_nms.version import __api_version__

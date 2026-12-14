@@ -1,4 +1,4 @@
-from typing import Optional, Union
+from typing import List, Optional, Union
 
 from cnaas_nms.db.device import Device, DeviceState, DeviceType
 from cnaas_nms.db.interface import Interface
@@ -22,13 +22,37 @@ def vlan_references_affected(changed_files: set[str]) -> bool:
     return any(filename.rsplit("/", 1)[-1] in VLAN_REFERENCE_TRIGGER_FILES for filename in changed_files)
 
 
-def _vlan_exists(vlan: Union[int, str], vxlans: dict) -> bool:
+def resolve_vlanid(vlan_name: str, vxlans: dict) -> Optional[int]:
+    logger = get_logger()
+    if type(vlan_name) is int:
+        return int(vlan_name)
+    if not isinstance(vlan_name, str):
+        return None
     for vxlan_name, vxlan_data in vxlans.items():
-        if isinstance(vlan, int) and vxlan_data.get("vlan_id") == vlan:
-            return True
-        if isinstance(vlan, str) and vlan in (vxlan_name, vxlan_data.get("vlan_name")):
-            return True
-    return False
+        try:
+            if vxlan_data["vlan_name"] == vlan_name or vxlan_name == vlan_name:
+                return int(vxlan_data["vlan_id"])
+        except (KeyError, ValueError) as e:
+            logger.error("Could not resolve VLAN ID for VLAN name {}: {}".format(vlan_name, str(e)))
+            return None
+    return None
+
+
+def resolve_vlanid_list(vlan_name_list: List[str], vxlans: dict) -> List[int]:
+    if not isinstance(vlan_name_list, list):
+        return []
+    ret = []
+    for vlan_name in vlan_name_list:
+        vlan_id = resolve_vlanid(vlan_name, vxlans)
+        if vlan_id:
+            ret.append(vlan_id)
+    return ret
+
+
+def _vlan_exists(vlan: Union[int, str], vxlans: dict) -> bool:
+    if isinstance(vlan, int):
+        return any(vxlan_data.get("vlan_id") == vlan for vxlan_data in vxlans.values())
+    return resolve_vlanid(vlan, vxlans) is not None
 
 
 def _interface_vlans(intf_data: Optional[dict]) -> list[Union[int, str]]:

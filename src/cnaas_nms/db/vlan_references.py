@@ -1,6 +1,7 @@
 from typing import List, Optional, Union
 
 from cnaas_nms.db.device import Device, DeviceState, DeviceType
+from cnaas_nms.db.helper import find_mgmtdomain_peer
 from cnaas_nms.db.interface import Interface
 from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_settings
@@ -73,10 +74,34 @@ def _interface_vlans(intf_data: Optional[dict]) -> list[Union[int, str]]:
     return vlans
 
 
+def _resolve_mirror_interfaces(session, dev: Device, interfaces: list[dict]) -> list[tuple[str, Optional[dict]]]:
+    """Replace ifclass mirror interfaces with the interface settings of the mgmtdomain peer,
+    the same way as when generating config"""
+    if not any(intf.get("ifclass") == "mirror" for intf in interfaces):
+        return [(intf.get("name", ""), intf) for intf in interfaces]
+    logger = get_logger()
+    peer_interfaces: dict[str, dict] = {}
+    try:
+        peer_device = find_mgmtdomain_peer(session, dev)
+        peer_settings, _ = get_settings(peer_device, peer_device.device_type, peer_device.model)
+        peer_interfaces = {intf.get("name", ""): intf for intf in peer_settings.get("interfaces") or []}
+    except Exception as e:
+        logger.debug("Could not read mirror interfaces of {} peer to check VLAN references: {}".format(dev.hostname, e))
+    ret: list[tuple[str, Optional[dict]]] = []
+    for intf in interfaces:
+        name = intf.get("name", "")
+        if intf.get("ifclass") == "mirror":
+            ret.append((name, peer_interfaces.get(name)))
+        else:
+            ret.append((name, intf))
+    return ret
+
+
 def find_broken_vlan_references() -> BrokenVlanRefs:
     """Find interfaces referencing VLANs that are not defined in vxlans for that device.
 
     Access switch interfaces are read from the database, dist/core interfaces from settings.
+    Mirror interfaces use the interface settings of the mgmtdomain peer.
     Devices where settings can not be read are skipped, so this does not raise on
     missing or invalid settings.
     """
@@ -91,7 +116,7 @@ def find_broken_vlan_references() -> BrokenVlanRefs:
         )
         for dev in devices:
             try:
-                settings, _ = get_settings(dev, dev.device_type)
+                settings, _ = get_settings(dev, dev.device_type, dev.model)
             except Exception as e:
                 logger.debug("Could not read settings for {} to check VLAN references: {}".format(dev.hostname, e))
                 continue
@@ -102,7 +127,7 @@ def find_broken_vlan_references() -> BrokenVlanRefs:
                 access_intfs = session.query(Interface).filter(Interface.device_id == dev.id).all()
                 interfaces = [(intf.name, intf.data) for intf in access_intfs]
             else:
-                interfaces = [(intf.get("name", ""), intf) for intf in settings.get("interfaces") or []]
+                interfaces = _resolve_mirror_interfaces(session, dev, settings.get("interfaces") or [])
 
             for intf_name, intf_data in interfaces:
                 for vlan in _interface_vlans(intf_data):

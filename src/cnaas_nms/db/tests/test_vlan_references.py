@@ -89,6 +89,43 @@ def test_find_broken_dist_references_skips_ranges():
         assert find_broken_vlan_references() == {"eosdist": {("Ethernet1", 700)}}
 
 
+def test_find_broken_mirror_uses_peer_interfaces():
+    dev = make_dev("eosdist1", DeviceType.DIST)
+    peer = make_dev("eosdist2", DeviceType.DIST)
+    dev_settings = {
+        "vxlans": {"staff_vxlan": VXLANS["staff_vxlan"]},
+        "interfaces": [{"name": "Ethernet1", "ifclass": "mirror"}, {"name": "Ethernet2", "ifclass": "mirror"}],
+    }
+    peer_settings = {
+        "vxlans": VXLANS,
+        "interfaces": [
+            {"name": "Ethernet1", "ifclass": "port_template_access", "untagged_vlan": 500},
+            {"name": "Ethernet2", "ifclass": "port_template_access", "untagged_vlan": 501},
+        ],
+    }
+
+    def fake_get_settings(device, device_type, model=None):
+        return (dev_settings if device is dev else peer_settings), {}
+
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], [])),
+        patch.object(vlan_references, "get_settings", side_effect=fake_get_settings),
+        patch.object(vlan_references, "find_mgmtdomain_peer", return_value=peer),
+    ):
+        assert find_broken_vlan_references() == {"eosdist1": {("Ethernet1", 500)}}
+
+
+def test_find_broken_mirror_without_peer_is_skipped():
+    dev = make_dev("eosdist1", DeviceType.DIST)
+    settings = {"vxlans": {}, "interfaces": [{"name": "Ethernet1", "ifclass": "mirror"}]}
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], [])),
+        patch.object(vlan_references, "get_settings", return_value=(settings, {})),
+        patch.object(vlan_references, "find_mgmtdomain_peer", side_effect=Exception("no mgmtdomain")),
+    ):
+        assert find_broken_vlan_references() == {}
+
+
 def test_find_broken_skips_unreadable_settings():
     dev = make_dev("eosdist", DeviceType.DIST)
     with (

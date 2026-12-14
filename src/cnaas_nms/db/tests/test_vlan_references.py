@@ -5,6 +5,7 @@ import pytest
 
 from cnaas_nms.db import vlan_references
 from cnaas_nms.db.device import DeviceType
+from cnaas_nms.db.interface import InterfaceConfigType
 from cnaas_nms.db.vlan_references import (
     VlanReferenceError,
     check_new_broken_vlan_references,
@@ -25,10 +26,11 @@ def make_dev(hostname, device_type):
     return dev
 
 
-def make_intf(name, data):
+def make_intf(name, data, configtype=InterfaceConfigType.ACCESS_TAGGED):
     intf = MagicMock()
     intf.name = name
     intf.data = data
+    intf.configtype = configtype
     return intf
 
 
@@ -71,6 +73,24 @@ def test_find_broken_access_references():
         patch.object(vlan_references, "get_settings", return_value=({"vxlans": VXLANS}, {})),
     ):
         assert find_broken_vlan_references() == {"eosaccess": {("Ethernet1", 502), ("Ethernet2", 600)}}
+
+
+def test_find_broken_access_only_checks_fields_used_by_configtype():
+    dev = make_dev("eosaccess", DeviceType.ACCESS)
+    leftover = {"untagged_vlan": 600, "tagged_vlan_list": [601]}
+    interfaces = [
+        make_intf("Ethernet1", leftover, InterfaceConfigType.ACCESS_AUTO),
+        make_intf("Ethernet2", leftover, InterfaceConfigType.ACCESS_UPLINK),
+        make_intf("Ethernet3", leftover, InterfaceConfigType.ACCESS_UNTAGGED),
+        make_intf("Ethernet4", leftover, InterfaceConfigType.ACCESS_TAGGED),
+    ]
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], interfaces)),
+        patch.object(vlan_references, "get_settings", return_value=({"vxlans": VXLANS}, {})),
+    ):
+        assert find_broken_vlan_references() == {
+            "eosaccess": {("Ethernet3", 600), ("Ethernet4", 600), ("Ethernet4", 601)}
+        }
 
 
 def test_find_broken_dist_references_skips_ranges():

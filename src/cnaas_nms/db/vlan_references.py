@@ -2,7 +2,7 @@ from typing import List, Optional, Union
 
 from cnaas_nms.db.device import Device, DeviceState, DeviceType
 from cnaas_nms.db.helper import find_mgmtdomain_peer
-from cnaas_nms.db.interface import Interface
+from cnaas_nms.db.interface import Interface, InterfaceConfigType
 from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_settings
 from cnaas_nms.tools.log import get_logger
@@ -12,6 +12,14 @@ BrokenVlanRefs = dict[str, set[VlanRef]]
 
 # Changed files with these names can make existing VLAN references invalid
 VLAN_REFERENCE_TRIGGER_FILES = {"vxlans.yml", "groups.yml"}
+
+# VLAN fields used for each access interface configtype, other configtypes might have
+# leftover VLAN fields from a previous configtype that are not used in config
+ACCESS_CONFIGTYPE_VLAN_FIELDS: dict[InterfaceConfigType, tuple[str, ...]] = {
+    InterfaceConfigType.ACCESS_UNTAGGED: ("untagged_vlan",),
+    InterfaceConfigType.ACCESS_TAGGED: ("untagged_vlan", "tagged_vlan_list"),
+}
+ALL_VLAN_FIELDS = ("untagged_vlan", "tagged_vlan_list")
 
 
 class VlanReferenceError(Exception):
@@ -56,16 +64,16 @@ def _vlan_exists(vlan: Union[int, str], vxlans: dict) -> bool:
     return resolve_vlanid(vlan, vxlans) is not None
 
 
-def _interface_vlans(intf_data: Optional[dict]) -> list[Union[int, str]]:
-    """Get untagged_vlan and tagged_vlan_list entries, ranges like "1-10" are skipped"""
+def _interface_vlans(intf_data: Optional[dict], fields: tuple[str, ...] = ALL_VLAN_FIELDS) -> list[Union[int, str]]:
+    """Get untagged_vlan and tagged_vlan_list entries in fields, ranges like "1-10" are skipped"""
     if not intf_data:
         return []
     vlans: list[Union[int, str]] = []
     untagged_vlan = intf_data.get("untagged_vlan")
-    if isinstance(untagged_vlan, (int, str)) and not isinstance(untagged_vlan, bool):
+    if "untagged_vlan" in fields and isinstance(untagged_vlan, (int, str)) and not isinstance(untagged_vlan, bool):
         vlans.append(untagged_vlan)
     tagged_vlan_list = intf_data.get("tagged_vlan_list")
-    if isinstance(tagged_vlan_list, list):
+    if "tagged_vlan_list" in fields and isinstance(tagged_vlan_list, list):
         for vlan in tagged_vlan_list:
             if isinstance(vlan, int) and not isinstance(vlan, bool):
                 vlans.append(vlan)
@@ -100,7 +108,8 @@ def _resolve_mirror_interfaces(session, dev: Device, interfaces: list[dict]) -> 
 def find_broken_vlan_references() -> BrokenVlanRefs:
     """Find interfaces referencing VLANs that are not defined in vxlans for that device.
 
-    Access switch interfaces are read from the database, dist/core interfaces from settings.
+    Access switch interfaces are read from the database, only VLAN fields used by the
+    interface configtype are checked. Dist/core interfaces are read from settings.
     Mirror interfaces use the interface settings of the mgmtdomain peer.
     Devices where settings can not be read are skipped, so this does not raise on
     missing or invalid settings.
@@ -122,15 +131,21 @@ def find_broken_vlan_references() -> BrokenVlanRefs:
                 continue
             vxlans = settings.get("vxlans") or {}
 
-            interfaces: list[tuple[str, Optional[dict]]]
+            interfaces: list[tuple[str, Optional[dict], tuple[str, ...]]]
             if dev.device_type == DeviceType.ACCESS:
                 access_intfs = session.query(Interface).filter(Interface.device_id == dev.id).all()
-                interfaces = [(intf.name, intf.data) for intf in access_intfs]
+                interfaces = [
+                    (intf.name, intf.data, ACCESS_CONFIGTYPE_VLAN_FIELDS.get(intf.configtype, ()))
+                    for intf in access_intfs
+                ]
             else:
-                interfaces = _resolve_mirror_interfaces(session, dev, settings.get("interfaces") or [])
+                interfaces = [
+                    (name, data, ALL_VLAN_FIELDS)
+                    for name, data in _resolve_mirror_interfaces(session, dev, settings.get("interfaces") or [])
+                ]
 
-            for intf_name, intf_data in interfaces:
-                for vlan in _interface_vlans(intf_data):
+            for intf_name, intf_data, fields in interfaces:
+                for vlan in _interface_vlans(intf_data, fields):
                     if not _vlan_exists(vlan, vxlans):
                         broken.setdefault(dev.hostname, set()).add((intf_name, vlan))
     return broken

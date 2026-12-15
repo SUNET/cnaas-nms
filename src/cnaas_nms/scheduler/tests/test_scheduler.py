@@ -1,9 +1,10 @@
 import time
 
 import pytest
+from sqlalchemy import text
 
 from cnaas_nms.db.job import Job, JobStatus
-from cnaas_nms.db.session import sqla_session
+from cnaas_nms.db.session import sqla_execute, sqla_session
 from cnaas_nms.scheduler.jobresult import DictJobResult
 from cnaas_nms.scheduler.wrapper import job_wrapper
 
@@ -58,3 +59,21 @@ def test_abort_schedule(postgresql, scheduler):
         assert isinstance(job3, Job), "Test job 3 could not be found"
         assert job3.status == JobStatus.ABORTED, "Test job 3 did not abort"
         assert job3.result == {"message": "removed"}, "Test job 3 returned bad status"
+
+
+@pytest.mark.integration
+def test_job_runs_after_database_closed_idle_connections(postgresql, scheduler):
+    job_id = scheduler.add_onetime_job(
+        job_testfunc_success, when=2, scheduled_by="test_user", kwargs={"text": "after reconnect"}
+    )
+    with sqla_execute() as connection:
+        connection.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+            )
+        )
+    time.sleep(4)
+    with sqla_session() as session:  # type: ignore
+        job = session.query(Job).filter(Job.id == job_id).one()
+        assert job.status == JobStatus.FINISHED

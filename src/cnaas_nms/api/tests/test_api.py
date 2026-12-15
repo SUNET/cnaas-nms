@@ -245,8 +245,11 @@ def test_update_interface_configtype_with_undefined_vlans(client, testdata):
     ifname = testdata["interface_update"]
     hostname = testdata["interface_device"]
 
+    def get_dev(session):
+        return session.query(Device).filter(Device.hostname == hostname).one()
+
     def get_intf(session):
-        dev = session.query(Device).filter(Device.hostname == hostname).one()
+        dev = get_dev(session)
         return session.query(Interface).filter(Interface.device == dev).filter(Interface.name == ifname).one()
 
     # Leftover VLANs that are not defined for the device on an unused ACCESS_AUTO interface
@@ -255,6 +258,9 @@ def test_update_interface_configtype_with_undefined_vlans(client, testdata):
         original_data = dict(intf.data) if intf.data else None
         intf.configtype = InterfaceConfigType.ACCESS_AUTO
         intf.data = {"untagged_vlan": 4000, "tagged_vlan_list": [500, 4001]}
+        dev = get_dev(session)
+        original_synchronized = dev.synchronized
+        dev.synchronized = True
 
     try:
         for configtype, missing_vlans in [("ACCESS_UNTAGGED", ["4000"]), ("ACCESS_TAGGED", ["4000", "4001"])]:
@@ -266,17 +272,21 @@ def test_update_interface_configtype_with_undefined_vlans(client, testdata):
                 assert vlan in str(result.json["data"]["errors"])
             with sqla_session() as session:
                 assert get_intf(session).configtype == InterfaceConfigType.ACCESS_AUTO
+                assert get_dev(session).synchronized is True
 
         # Changing configtype and replacing the undefined VLAN in the same request is allowed
         data = {"interfaces": {ifname: {"configtype": "ACCESS_UNTAGGED", "data": {"untagged_vlan": 500}}}}
         result = client.put("/api/v1.0/device/{}/interfaces".format(hostname), json=data)
         assert result.status_code == 200
         assert result.json["status"] == "success"
+        with sqla_session() as session:
+            assert get_dev(session).synchronized is False
     finally:
         with sqla_session() as session:
             intf = get_intf(session)
             intf.configtype = InterfaceConfigType.ACCESS_AUTO
             intf.data = original_data
+            get_dev(session).synchronized = original_synchronized
 
 
 def test_update_interface_data_vxlan(client, testdata):

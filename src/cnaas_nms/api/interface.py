@@ -164,7 +164,6 @@ class InterfaceApi(Resource):
                             if InterfaceConfigType.has_name(configtype):
                                 if intf.configtype != InterfaceConfigType[configtype]:
                                     intf.configtype = InterfaceConfigType[configtype]
-                                    updated = True
                                     data[if_name] = {"configtype": configtype}
                             else:
                                 errors.append(f"Invalid configtype received: {configtype}")
@@ -179,6 +178,8 @@ class InterfaceApi(Resource):
                                     if_name
                                 )
                             )
+                            intf.configtype = configtype_original
+                            data.pop(if_name, None)
                             continue
 
                         # TODO: maybe this validation should be done via
@@ -360,6 +361,8 @@ class InterfaceApi(Resource):
                             )
                             intf.configtype = configtype_original
                             data.pop(if_name, None)
+                    if intf.configtype != configtype_original:
+                        updated = True
 
                     if intfdata != intfdata_original:
                         intf.data = intfdata

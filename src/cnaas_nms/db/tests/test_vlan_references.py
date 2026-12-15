@@ -10,6 +10,8 @@ from cnaas_nms.db.vlan_references import (
     VlanReferenceError,
     check_new_broken_vlan_references,
     find_broken_vlan_references,
+    find_undefined_interface_vlans,
+    resolve_existing_vlanid,
     vlan_references_affected,
 )
 
@@ -168,3 +170,24 @@ def test_check_new_broken_allows_existing():
     before = {"eosaccess": {("Ethernet2", 600)}}
     with patch.object(vlan_references, "find_broken_vlan_references", return_value=before):
         check_new_broken_vlan_references(before)
+
+
+@pytest.mark.parametrize(
+    "vlan,expected",
+    [(500, 500), (999, None), ("STAFF", 501), ("student_vxlan", 500), ("MISSING", None), (True, None), (None, None)],
+)
+def test_resolve_existing_vlanid(vlan, expected):
+    assert resolve_existing_vlanid(vlan, VXLANS) == expected
+
+
+@pytest.mark.parametrize(
+    "configtype,expected",
+    [
+        (InterfaceConfigType.ACCESS_AUTO, []),
+        (InterfaceConfigType.ACCESS_UNTAGGED, [600]),
+        (InterfaceConfigType.ACCESS_TAGGED, [600, 601]),
+    ],
+)
+def test_find_undefined_interface_vlans(configtype, expected):
+    intf_data = {"untagged_vlan": 600, "tagged_vlan_list": [500, 601]}
+    assert find_undefined_interface_vlans(intf_data, configtype, VXLANS) == expected

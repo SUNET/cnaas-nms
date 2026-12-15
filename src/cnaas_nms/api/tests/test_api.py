@@ -237,6 +237,48 @@ def test_update_interface_configtype(client, testdata):
     assert ifname in result.json["data"]["updated"]
 
 
+def test_update_interface_configtype_with_undefined_vlans(client, testdata):
+    from cnaas_nms.db.device import Device
+    from cnaas_nms.db.interface import Interface, InterfaceConfigType
+    from cnaas_nms.db.session import sqla_session
+
+    ifname = testdata["interface_update"]
+    hostname = testdata["interface_device"]
+
+    def get_intf(session):
+        dev = session.query(Device).filter(Device.hostname == hostname).one()
+        return session.query(Interface).filter(Interface.device == dev).filter(Interface.name == ifname).one()
+
+    # Leftover VLANs that are not defined for the device on an unused ACCESS_AUTO interface
+    with sqla_session() as session:
+        intf = get_intf(session)
+        original_data = dict(intf.data) if intf.data else None
+        intf.configtype = InterfaceConfigType.ACCESS_AUTO
+        intf.data = {"untagged_vlan": 4000, "tagged_vlan_list": [500, 4001]}
+
+    try:
+        for configtype, missing_vlans in [("ACCESS_UNTAGGED", ["4000"]), ("ACCESS_TAGGED", ["4000", "4001"])]:
+            data = {"interfaces": {ifname: {"configtype": configtype}}}
+            result = client.put("/api/v1.0/device/{}/interfaces".format(hostname), json=data)
+            assert result.status_code == 400
+            assert result.json["status"] == "error"
+            for vlan in missing_vlans:
+                assert vlan in str(result.json["data"]["errors"])
+            with sqla_session() as session:
+                assert get_intf(session).configtype == InterfaceConfigType.ACCESS_AUTO
+
+        # Changing configtype and replacing the undefined VLAN in the same request is allowed
+        data = {"interfaces": {ifname: {"configtype": "ACCESS_UNTAGGED", "data": {"untagged_vlan": 500}}}}
+        result = client.put("/api/v1.0/device/{}/interfaces".format(hostname), json=data)
+        assert result.status_code == 200
+        assert result.json["status"] == "success"
+    finally:
+        with sqla_session() as session:
+            intf = get_intf(session)
+            intf.configtype = InterfaceConfigType.ACCESS_AUTO
+            intf.data = original_data
+
+
 def test_update_interface_data_vxlan(client, testdata):
     # Test vxlan
     ifname = testdata["interface_update"]
@@ -279,6 +321,12 @@ def test_update_interface_data_untagged(client, testdata):
     assert result.status_code == 400
     assert result.json["status"] == "error"
 
+    # Test VLAN id that does not exist on the device
+    data["interfaces"][ifname]["data"]["untagged_vlan"] = 4000
+    result = client.put("/api/v1.0/device/{}/interfaces".format(testdata["interface_device"]), json=data)
+    assert result.status_code == 400
+    assert result.json["status"] == "error"
+
 
 def test_update_interface_data_tagged(client, testdata):
     # Test tagged
@@ -300,6 +348,13 @@ def test_update_interface_data_tagged(client, testdata):
     result = client.put("/api/v1.0/device/{}/interfaces".format(testdata["interface_device"]), json=data)
     assert result.status_code == 400
     assert result.json["status"] == "error"
+
+    # Test VLAN id that does not exist on the device, mixed with valid ones
+    data["interfaces"][ifname]["data"]["tagged_vlan_list"] = [500, 4000]
+    result = client.put("/api/v1.0/device/{}/interfaces".format(testdata["interface_device"]), json=data)
+    assert result.status_code == 400
+    assert result.json["status"] == "error"
+    assert "4000" in str(result.json)
 
     # Cannot set both  tagged_vlan_list and tagged_vlan_groups at the same time.
     data["interfaces"][ifname]["data"]["tagged_vlan_groups"] = ["SOME_GROUP"]

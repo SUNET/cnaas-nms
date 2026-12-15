@@ -11,7 +11,7 @@ from cnaas_nms.db.interface import Interface, InterfaceConfigType
 from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_settings
 from cnaas_nms.db.settings_fields import InterfaceDescription
-from cnaas_nms.db.vlan_references import resolve_vlanid, resolve_vlanid_list
+from cnaas_nms.db.vlan_references import find_undefined_interface_vlans, resolve_existing_vlanid
 from cnaas_nms.devicehandler.interface_state import (
     BOUNCE_INTERVAL_MAX,
     BOUNCE_INTERVAL_MIN,
@@ -153,6 +153,7 @@ class InterfaceApi(Resource):
                     else:
                         intfdata_original = {}
                         intfdata = {}
+                    configtype_original = intf.configtype
 
                     if "configtype" in if_dict and if_dict["configtype"]:
                         try:
@@ -185,7 +186,7 @@ class InterfaceApi(Resource):
                         if not device_settings:
                             device_settings, _ = get_settings(dev, dev.device_type)
                         if "vxlan" in if_dict["data"]:
-                            vlan_id = resolve_vlanid(if_dict["data"]["vxlan"], device_settings["vxlans"])
+                            vlan_id = resolve_existing_vlanid(if_dict["data"]["vxlan"], device_settings["vxlans"])
                             if vlan_id:
                                 intfdata["vxlan"] = vlan_id
                             else:
@@ -197,7 +198,9 @@ class InterfaceApi(Resource):
                                 if "untagged_vlan" in intfdata:
                                     del intfdata["untagged_vlan"]
                             else:
-                                vlan_id = resolve_vlanid(if_dict["data"]["untagged_vlan"], device_settings["vxlans"])
+                                vlan_id = resolve_existing_vlanid(
+                                    if_dict["data"]["untagged_vlan"], device_settings["vxlans"]
+                                )
                                 if vlan_id:
                                     intfdata["untagged_vlan"] = vlan_id
                                 else:
@@ -208,18 +211,21 @@ class InterfaceApi(Resource):
                                     )
                         if "tagged_vlan_list" in if_dict["data"]:
                             if isinstance(if_dict["data"]["tagged_vlan_list"], list):
-                                vlan_id_list = resolve_vlanid_list(
-                                    if_dict["data"]["tagged_vlan_list"], device_settings["vxlans"]
-                                )
-                                if len(vlan_id_list) == len(if_dict["data"]["tagged_vlan_list"]):
+                                vlan_id_list: list[int] = []
+                                missing_vlans: list[str] = []
+                                for vlan in if_dict["data"]["tagged_vlan_list"]:
+                                    vlan_id = resolve_existing_vlanid(vlan, device_settings["vxlans"])
+                                    if vlan_id is None:
+                                        missing_vlans.append(str(vlan))
+                                    else:
+                                        vlan_id_list.append(vlan_id)
+                                if not missing_vlans:
                                     intfdata["tagged_vlan_list"] = vlan_id_list
                                     # Reset tagged_vlan_groups
                                     intfdata["tagged_vlan_groups"] = None
                                 else:
                                     errors.append(
-                                        "Some VLANs {} are not present in {}".format(
-                                            ", ".join(if_dict["data"]["tagged_vlan_list"]), hostname
-                                        )
+                                        "Some VLANs {} are not present in {}".format(", ".join(missing_vlans), hostname)
                                     )
                             else:
                                 errors.append(
@@ -333,6 +339,27 @@ class InterfaceApi(Resource):
                                 )
                     elif "data" in if_dict and not if_dict["data"]:
                         intfdata: None = None  # type: ignore [no-redef]
+
+                    # Previously unused VLAN fields becomes used when changing configtype,
+                    # make sure they are still defined for the device
+                    if intf.configtype != configtype_original:
+                        if not device_settings:
+                            device_settings, _ = get_settings(dev, dev.device_type)
+                        undefined_vlans = find_undefined_interface_vlans(
+                            intfdata, intf.configtype, device_settings["vxlans"]
+                        )
+                        if undefined_vlans:
+                            errors.append(
+                                "Interface {} has VLANs {} configured that are not present in {}, "
+                                "update VLANs before changing configtype to {}".format(
+                                    if_name,
+                                    ", ".join(str(vlan) for vlan in undefined_vlans),
+                                    hostname,
+                                    intf.configtype.name,
+                                )
+                            )
+                            intf.configtype = configtype_original
+                            data.pop(if_name, None)
 
                     if intfdata != intfdata_original:
                         intf.data = intfdata

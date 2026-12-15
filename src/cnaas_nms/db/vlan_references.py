@@ -66,6 +66,17 @@ def _vlan_exists(vlan: int | str, vxlans: dict) -> bool:
     return resolve_vlanid(vlan, vxlans) is not None
 
 
+def resolve_existing_vlanid(vlan: object, vxlans: dict) -> Optional[int]:
+    """Like resolve_vlanid, but VLAN IDs are also verified to exist in vxlans"""
+    if isinstance(vlan, bool):
+        return None
+    if isinstance(vlan, int):
+        return vlan if _vlan_exists(vlan, vxlans) else None
+    if isinstance(vlan, str):
+        return resolve_vlanid(vlan, vxlans)
+    return None
+
+
 def _is_vlan_ref(vlan: object) -> TypeGuard[int | str]:
     """VLAN ID or name, ranges like "1-10" are not single references"""
     if isinstance(vlan, bool):
@@ -85,6 +96,14 @@ def _interface_vlans(intf_data: Optional[dict], fields: tuple[str, ...] = ALL_VL
     if "tagged_vlan_list" in fields and isinstance(tagged_vlan_list, list):
         vlans.extend(vlan for vlan in tagged_vlan_list if _is_vlan_ref(vlan))
     return vlans
+
+
+def find_undefined_interface_vlans(
+    intf_data: Optional[dict], configtype: InterfaceConfigType, vxlans: dict
+) -> list[int | str]:
+    """Get VLANs used by an access interface configtype that are not defined in vxlans"""
+    fields = ACCESS_CONFIGTYPE_VLAN_FIELDS.get(configtype, ())
+    return [vlan for vlan in _interface_vlans(intf_data, fields) if not _vlan_exists(vlan, vxlans)]
 
 
 def _resolve_mirror_interfaces(session, dev: Device, interfaces: list[dict]) -> list[tuple[str, Optional[dict]]]:

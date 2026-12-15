@@ -51,7 +51,7 @@ class Scheduler(object, metaclass=SingletonType):
             sqlalchemy_url = app_settings.POSTGRES_DSN
             self._scheduler = BackgroundScheduler(
                 executors={"default": ThreadPoolExecutor(threads)},
-                jobstores={"default": SQLAlchemyJobStore(url=sqlalchemy_url)},
+                jobstores={"default": SQLAlchemyJobStore(url=sqlalchemy_url, engine_options={"pool_pre_ping": True})},
                 job_defaults={},
                 timezone=utc,
             )
@@ -60,7 +60,7 @@ class Scheduler(object, metaclass=SingletonType):
             sqlalchemy_url = app_settings.POSTGRES_DSN
             self._scheduler = BackgroundScheduler(
                 executors={"default": ThreadPoolExecutor(threads)},
-                jobstores={"default": SQLAlchemyJobStore(url=sqlalchemy_url)},
+                jobstores={"default": SQLAlchemyJobStore(url=sqlalchemy_url, engine_options={"pool_pre_ping": True})},
                 job_defaults={},
                 timezone=utc,
             )

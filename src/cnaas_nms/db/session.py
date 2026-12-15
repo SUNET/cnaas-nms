@@ -18,8 +18,14 @@ def _get_session():
     global _sessionmaker
     if _sessionmaker is None:
         conn_str = app_settings.POSTGRES_DSN
+        # The server can close pooled connections while they sit idle, so test
+        # each one at checkout instead of failing the first query after that.
         engine = create_engine(
-            conn_str, pool_size=50, max_overflow=50, connect_args={"connect_timeout": CONNECT_TIMEOUT}
+            conn_str,
+            pool_size=50,
+            max_overflow=50,
+            pool_pre_ping=True,
+            connect_args={"connect_timeout": CONNECT_TIMEOUT},
         )
         engine.connect()
         _sessionmaker = sessionmaker(bind=engine)

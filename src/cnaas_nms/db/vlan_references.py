@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 from typing import List, Optional, TypeGuard
 
 from cnaas_nms.db.device import Device, DeviceState, DeviceType
@@ -8,7 +9,18 @@ from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_settings
 from cnaas_nms.tools.log import get_logger
 
-VlanRef = tuple[str, int | str]
+
+@dataclass(frozen=True)
+class VlanGroupRef:
+    """Reference to a VLAN group name in tagged_vlan_groups"""
+
+    name: str
+
+    def __str__(self) -> str:
+        return "group {}".format(self.name)
+
+
+VlanRef = tuple[str, "int | str | VlanGroupRef"]
 BrokenVlanRefs = dict[str, set[VlanRef]]
 
 # Changed files with these names can make existing VLAN references invalid
@@ -18,9 +30,9 @@ VLAN_REFERENCE_TRIGGER_FILES = {"vxlans.yml", "groups.yml"}
 # leftover VLAN fields from a previous configtype that are not used in config
 ACCESS_CONFIGTYPE_VLAN_FIELDS: dict[InterfaceConfigType, tuple[str, ...]] = {
     InterfaceConfigType.ACCESS_UNTAGGED: ("untagged_vlan",),
-    InterfaceConfigType.ACCESS_TAGGED: ("untagged_vlan", "tagged_vlan_list"),
+    InterfaceConfigType.ACCESS_TAGGED: ("untagged_vlan", "tagged_vlan_list", "tagged_vlan_groups"),
 }
-ALL_VLAN_FIELDS = ("untagged_vlan", "tagged_vlan_list")
+ALL_VLAN_FIELDS = ("untagged_vlan", "tagged_vlan_list", "tagged_vlan_groups")
 VLAN_RANGE_RE = re.compile(r"^\d+-\d+$")
 
 
@@ -73,18 +85,35 @@ def _is_vlan_ref(vlan: object) -> TypeGuard[int | str]:
     return isinstance(vlan, int) or (isinstance(vlan, str) and not VLAN_RANGE_RE.match(vlan))
 
 
-def _interface_vlans(intf_data: Optional[dict], fields: tuple[str, ...] = ALL_VLAN_FIELDS) -> list[int | str]:
-    """Get untagged_vlan and tagged_vlan_list entries in fields, ranges like "1-10" are skipped"""
+def _interface_vlans(
+    intf_data: Optional[dict], fields: tuple[str, ...] = ALL_VLAN_FIELDS, groups_override_list: bool = True
+) -> list[int | str | VlanGroupRef]:
+    """Get untagged_vlan, tagged_vlan_list and tagged_vlan_groups entries in fields that are
+    used in config, ranges like "1-10" are skipped.
+
+    Only one of tagged_vlan_list and tagged_vlan_groups is used, same as when generating config:
+    for access interfaces tagged_vlan_list has precedence, for dist/core tagged_vlan_groups.
+    """
     if not intf_data:
         return []
-    vlans: list[int | str] = []
+    vlans: list[int | str | VlanGroupRef] = []
     untagged_vlan = intf_data.get("untagged_vlan")
     if "untagged_vlan" in fields and _is_vlan_ref(untagged_vlan):
         vlans.append(untagged_vlan)
-    tagged_vlan_list = intf_data.get("tagged_vlan_list")
-    if "tagged_vlan_list" in fields and isinstance(tagged_vlan_list, list):
+    tagged_vlan_list = intf_data.get("tagged_vlan_list") if "tagged_vlan_list" in fields else None
+    tagged_vlan_groups = intf_data.get("tagged_vlan_groups") if "tagged_vlan_groups" in fields else None
+    use_groups = bool(tagged_vlan_groups) and (groups_override_list or not tagged_vlan_list)
+    if use_groups and isinstance(tagged_vlan_groups, list):
+        vlans.extend(VlanGroupRef(group) for group in tagged_vlan_groups if isinstance(group, str))
+    elif not use_groups and isinstance(tagged_vlan_list, list):
         vlans.extend(vlan for vlan in tagged_vlan_list if _is_vlan_ref(vlan))
     return vlans
+
+
+def _vlan_ref_exists(vlan: int | str | VlanGroupRef, vxlans: dict, vlan_groups: dict) -> bool:
+    if isinstance(vlan, VlanGroupRef):
+        return vlan.name in vlan_groups
+    return _vlan_exists(vlan, vxlans)
 
 
 def _resolve_mirror_interfaces(session, dev: Device, interfaces: list[dict]) -> list[tuple[str, Optional[dict]]]:
@@ -111,7 +140,8 @@ def _resolve_mirror_interfaces(session, dev: Device, interfaces: list[dict]) -> 
 
 
 def find_broken_vlan_references() -> BrokenVlanRefs:
-    """Find interfaces referencing VLANs that are not defined in vxlans for that device.
+    """Find interfaces referencing VLANs that are not defined in vxlans for that device,
+    or VLAN groups that are not defined in vlan_groups.
 
     Access switch interfaces are read from the database, only VLAN fields used by the
     interface configtype are checked. Dist/core interfaces are read from settings.
@@ -135,6 +165,8 @@ def find_broken_vlan_references() -> BrokenVlanRefs:
                 logger.debug("Could not read settings for {} to check VLAN references: {}".format(dev.hostname, e))
                 continue
             vxlans = settings.get("vxlans") or {}
+            vlan_groups = settings.get("vlan_groups") or {}
+            groups_override_list = dev.device_type != DeviceType.ACCESS
 
             interfaces: list[tuple[str, Optional[dict], tuple[str, ...]]]
             if dev.device_type == DeviceType.ACCESS:
@@ -150,8 +182,8 @@ def find_broken_vlan_references() -> BrokenVlanRefs:
                 ]
 
             for intf_name, intf_data, fields in interfaces:
-                for vlan in _interface_vlans(intf_data, fields):
-                    if not _vlan_exists(vlan, vxlans):
+                for vlan in _interface_vlans(intf_data, fields, groups_override_list):
+                    if not _vlan_ref_exists(vlan, vxlans, vlan_groups):
                         broken.setdefault(dev.hostname, set()).add((intf_name, vlan))
     return broken
 

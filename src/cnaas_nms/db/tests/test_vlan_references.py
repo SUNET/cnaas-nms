@@ -7,6 +7,7 @@ from cnaas_nms.db import vlan_references
 from cnaas_nms.db.device import DeviceType
 from cnaas_nms.db.interface import InterfaceConfigType
 from cnaas_nms.db.vlan_references import (
+    VlanGroupRef,
     VlanReferenceError,
     check_new_broken_vlan_references,
     find_broken_vlan_references,
@@ -101,12 +102,83 @@ def test_find_broken_dist_references_skips_ranges():
             {"name": "Ethernet1", "untagged_vlan": 500, "tagged_vlan_list": [501, "1-10", 700, "GUEST-WIFI"]},
             {"name": "Ethernet2", "tagged_vlan_groups": ["all"]},
         ],
+        "vlan_groups": {"all": [500, 501]},
     }
     with (
         patch.object(vlan_references, "sqla_session", make_session([dev], [])),
         patch.object(vlan_references, "get_settings", return_value=(settings, {})),
     ):
         assert find_broken_vlan_references() == {"eosdist": {("Ethernet1", 700), ("Ethernet1", "GUEST-WIFI")}}
+
+
+def test_find_broken_access_vlan_groups():
+    dev = make_dev("eosaccess", DeviceType.ACCESS)
+    interfaces = [
+        make_intf("Ethernet1", {"tagged_vlan_groups": ["exists"]}),
+        make_intf("Ethernet2", {"tagged_vlan_groups": ["exists", "removed"]}),
+        # tagged_vlan_list has precedence over tagged_vlan_groups for access interfaces
+        make_intf("Ethernet3", {"tagged_vlan_list": [500], "tagged_vlan_groups": ["removed"]}),
+        make_intf("Ethernet4", {"tagged_vlan_groups": ["removed"]}, InterfaceConfigType.ACCESS_UNTAGGED),
+    ]
+    settings = {"vxlans": VXLANS, "vlan_groups": {"exists": [500]}}
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], interfaces)),
+        patch.object(vlan_references, "get_settings", return_value=(settings, {})),
+    ):
+        assert find_broken_vlan_references() == {"eosaccess": {("Ethernet2", VlanGroupRef("removed"))}}
+
+
+def test_find_broken_access_vlan_groups_section_removed():
+    dev = make_dev("eosaccess", DeviceType.ACCESS)
+    interfaces = [make_intf("Ethernet1", {"tagged_vlan_groups": ["servers"]})]
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], interfaces)),
+        patch.object(vlan_references, "get_settings", return_value=({"vxlans": VXLANS}, {})),
+    ):
+        assert find_broken_vlan_references() == {"eosaccess": {("Ethernet1", VlanGroupRef("servers"))}}
+
+
+def test_find_broken_dist_vlan_groups_override_list():
+    dev = make_dev("eosdist", DeviceType.DIST)
+    settings = {
+        "vxlans": VXLANS,
+        "vlan_groups": {"exists": [500]},
+        "interfaces": [
+            # tagged_vlan_groups has precedence over tagged_vlan_list for dist/core interfaces
+            {"name": "Ethernet1", "tagged_vlan_list": [700], "tagged_vlan_groups": ["exists"]},
+            {"name": "Ethernet2", "tagged_vlan_groups": ["removed"]},
+        ],
+    }
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], [])),
+        patch.object(vlan_references, "get_settings", return_value=(settings, {})),
+    ):
+        assert find_broken_vlan_references() == {"eosdist": {("Ethernet2", VlanGroupRef("removed"))}}
+
+
+def test_find_broken_mirror_vlan_groups_uses_own_vlan_groups():
+    dev = make_dev("eosdist1", DeviceType.DIST)
+    peer = make_dev("eosdist2", DeviceType.DIST)
+    dev_settings = {
+        "vxlans": VXLANS,
+        "vlan_groups": {},
+        "interfaces": [{"name": "Ethernet1", "ifclass": "mirror"}],
+    }
+    peer_settings = {
+        "vxlans": VXLANS,
+        "vlan_groups": {"servers": [500]},
+        "interfaces": [{"name": "Ethernet1", "ifclass": "port_template_trunk", "tagged_vlan_groups": ["servers"]}],
+    }
+
+    def fake_get_settings(device, device_type, model=None):
+        return (dev_settings if device is dev else peer_settings), {}
+
+    with (
+        patch.object(vlan_references, "sqla_session", make_session([dev], [])),
+        patch.object(vlan_references, "get_settings", side_effect=fake_get_settings),
+        patch.object(vlan_references, "find_mgmtdomain_peer", return_value=peer),
+    ):
+        assert find_broken_vlan_references() == {"eosdist1": {("Ethernet1", VlanGroupRef("servers"))}}
 
 
 def test_find_broken_mirror_uses_peer_interfaces():
@@ -168,3 +240,10 @@ def test_check_new_broken_allows_existing():
     before = {"eosaccess": {("Ethernet2", 600)}}
     with patch.object(vlan_references, "find_broken_vlan_references", return_value=before):
         check_new_broken_vlan_references(before)
+
+
+def test_check_new_broken_vlan_group_message():
+    after = {"eosaccess": {("Ethernet1", VlanGroupRef("servers"))}}
+    with patch.object(vlan_references, "find_broken_vlan_references", return_value=after):
+        with pytest.raises(VlanReferenceError, match="eosaccess Ethernet1 VLAN group servers"):
+            check_new_broken_vlan_references({})

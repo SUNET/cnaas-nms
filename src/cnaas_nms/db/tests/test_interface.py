@@ -41,6 +41,12 @@ class InterfaceTests(unittest.TestCase):
             "VLAN group 'group1' for interface 'Ethernet1' is not defined in vlan_groups", str(context.exception)
         )
 
+    def test_interface_tagged_vlan_groups_check_without_vlan_groups(self):
+        settings_dict = {"interfaces": [{"name": "Ethernet1", "tagged_vlan_groups": ["group1"]}]}
+        with self.assertRaises(SettingsSyntaxError):
+            check_interface_tagged_vlan_groups(settings_dict)
+        check_interface_tagged_vlan_groups({"interfaces": [{"name": "Ethernet1", "tagged_vlan_groups": None}]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ import fnmatch
 import json
 import os
 import shutil
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urldefrag
 
 import git.remote
@@ -31,6 +31,13 @@ from cnaas_nms.db.settings import (
     get_groups,
     get_settings,
     rebuild_settings_cache,
+)
+from cnaas_nms.db.vlan_references import (
+    BrokenVlanRefs,
+    VlanReferenceError,
+    check_new_broken_vlan_references,
+    find_broken_vlan_references,
+    vlan_references_affected,
 )
 from cnaas_nms.devicehandler.os_specifics.arista_models import apply_arch_changes, snapshot_detected_arch
 from cnaas_nms.devicehandler.sync_history import add_sync_event
@@ -205,7 +212,12 @@ def repo_checkout_working(repo_type: RepoType, dry_run: bool = False) -> bool:
         raise ValueError("Invalid repository")
 
     local_repo = Repo(local_repo_path)
-    local_repo.head.reference = local_repo.commit(hexsha)  # type: ignore
+    if local_repo.head.is_detached:
+        local_repo.head.reference = local_repo.commit(hexsha)  # type: ignore
+    else:
+        # Move the branch back as well, so that changes in rejected commits are seen
+        # as incoming again on the next refresh and validated again
+        local_repo.head.reference.commit = local_repo.commit(hexsha)  # type: ignore
     local_repo.head.reset(index=True, working_tree=True)
     return True
 
@@ -261,10 +273,19 @@ def _refresh_repo_task_settings(job_id: Optional[int] = None) -> str:
     remote_repo_path = app_settings.SETTINGS_REMOTE
     # Must be taken before the repo is updated, since settings are cached
     arch_snapshot = snapshot_detected_arch()
-    ret, changed_files = _refresh_repo_task(local_repo_path, remote_repo_path)
+    vlan_refs_before: Optional[BrokenVlanRefs] = None
+
+    def before_merge(incoming_files: Set[str]):
+        nonlocal vlan_refs_before
+        if vlan_references_affected(incoming_files):
+            vlan_refs_before = find_broken_vlan_references()
+
+    ret, changed_files = _refresh_repo_task(local_repo_path, remote_repo_path, before_merge=before_merge)
 
     try:
         rebuild_settings_cache()
+        if vlan_refs_before is not None:
+            check_new_broken_vlan_references(vlan_refs_before)
         if changed_files:
             apply_arch_changes(arch_snapshot)
     except SettingsSyntaxError as e:
@@ -278,6 +299,11 @@ def _refresh_repo_task_settings(job_id: Optional[int] = None) -> str:
             rebuild_settings_cache()
         raise e
     except AccessListGenerationError as e:
+        logger.error(str(e))
+        if repo_checkout_working(RepoType.SETTINGS):
+            rebuild_settings_cache()
+        raise e
+    except VlanReferenceError as e:
         logger.error(str(e))
         if repo_checkout_working(RepoType.SETTINGS):
             rebuild_settings_cache()
@@ -338,8 +364,15 @@ def _refresh_repo_task_templates(job_id: Optional[int] = None) -> str:
     return ret
 
 
-def _refresh_repo_task(local_repo_path, remote_repo_path) -> Tuple[str, Set[str]]:
-    """Should only be called by refresh_repo function."""
+def _refresh_repo_task(
+    local_repo_path, remote_repo_path, before_merge: Optional[Callable[[Set[str]], None]] = None
+) -> Tuple[str, Set[str]]:
+    """Should only be called by refresh_repo function.
+
+    If before_merge is given, remote changes are fetched first and before_merge is
+    called with the set of incoming changed files before they are merged.
+    Not called when the repository is cloned.
+    """
     logger = get_logger()
 
     ret: str = ""
@@ -375,7 +408,16 @@ def _refresh_repo_task(local_repo_path, remote_repo_path) -> Tuple[str, Set[str]
         prev_commit = local_repo.commit().hexsha
         logger.info("git pull from {}".format(remote_repo_path))
 
-        diff: List[git.remote.FetchInfo] = local_repo.remotes.origin.pull()
+        diff: List[git.remote.FetchInfo]
+        if before_merge:
+            diff = local_repo.remotes.origin.fetch()
+            branch_name = local_repo.head.ref.name  # type: ignore[attr-defined]
+            remote_commit = local_repo.remotes.origin.refs[branch_name].commit.hexsha
+            incoming_files = set(local_repo.git.diff(f"{prev_commit}..{remote_commit}", name_only=True).split())
+            before_merge(incoming_files)
+            local_repo.git.merge(remote_commit)
+        else:
+            diff = local_repo.remotes.origin.pull()
         ret, changed_files = parse_git_changed_files(diff, prev_commit, local_repo)
 
     except InvalidGitRepositoryError, NoSuchPathError:  # noqa: S110

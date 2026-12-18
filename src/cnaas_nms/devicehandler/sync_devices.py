@@ -21,6 +21,7 @@ from cnaas_nms.db.job import Job
 from cnaas_nms.db.joblock import Joblock, JoblockError
 from cnaas_nms.db.session import redis_session, sqla_session
 from cnaas_nms.db.settings import get_generated_access_lists, get_settings
+from cnaas_nms.db.vlan_references import resolve_vlanid, resolve_vlanid_list
 from cnaas_nms.devicehandler.changescore import calculate_score
 from cnaas_nms.devicehandler.fencing import FencingError, create_syncto_fencing_token, get_fencing_token
 from cnaas_nms.devicehandler.get import calc_config_hash
@@ -61,33 +62,6 @@ def get_evpn_peers(session, settings: dict):
         core_devs = session.query(Device).filter(Device.device_type == DeviceType.CORE).all()
         for dev in core_devs:
             ret.append(dev)
-    return ret
-
-
-def resolve_vlanid(vlan_name: str, vxlans: dict) -> Optional[int]:
-    logger = get_logger()
-    if type(vlan_name) is int:
-        return int(vlan_name)
-    if not isinstance(vlan_name, str):
-        return None
-    for vxlan_name, vxlan_data in vxlans.items():
-        try:
-            if vxlan_data["vlan_name"] == vlan_name or vxlan_name == vlan_name:
-                return int(vxlan_data["vlan_id"])
-        except (KeyError, ValueError) as e:
-            logger.error("Could not resolve VLAN ID for VLAN name {}: {}".format(vlan_name, str(e)))
-            return None
-    return None
-
-
-def resolve_vlanid_list(vlan_name_list: List[str], vxlans: dict) -> List[int]:
-    if not isinstance(vlan_name_list, list):
-        return []
-    ret = []
-    for vlan_name in vlan_name_list:
-        vlan_id = resolve_vlanid(vlan_name, vxlans)
-        if vlan_id:
-            ret.append(vlan_id)
     return ret
 
 

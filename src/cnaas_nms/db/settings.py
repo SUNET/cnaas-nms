@@ -432,12 +432,12 @@ def check_system_access_lists(settings_dict: dict):
 def check_interface_tagged_vlan_groups(settings_dict: dict):
     """Raises SettingsSyntaxError"""
     interfaces = settings_dict.get("interfaces", [])
-    vlan_groups = settings_dict.get("vlan_groups", [])
+    vlan_groups = settings_dict.get("vlan_groups") or {}
 
     for interface in interfaces:
         if "tagged_vlan_groups" not in interface:
             continue
-        for group in interface.get("tagged_vlan_groups", []):
+        for group in interface.get("tagged_vlan_groups") or []:
             if group not in vlan_groups:
                 raise SettingsSyntaxError(
                     "VLAN group '{}' for interface '{}' is not defined in vlan_groups".format(
@@ -1063,7 +1063,7 @@ def get_settings(
         check_system_access_lists(settings)
 
     # Verify interface tagged_vlan_groups
-    if "interfaces" in settings and "vlan_groups" in settings:
+    if "interfaces" in settings:
         check_interface_tagged_vlan_groups(settings)
 
     # Verify syntax

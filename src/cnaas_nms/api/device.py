@@ -944,6 +944,13 @@ class DeviceSyncHostnameApi(Resource):
 
 
 class DeviceUpdateFactsApi(Resource):
+    @device_update_facts_api.deprecated
+    @device_update_facts_api.doc(
+        description=(
+            "Deprecated since 2026-12-23. Scheduled for retirement on 2027-12-31 at 00:00 UTC. "
+            "Use POST /api/v2/devices/facts with device_ids instead of hostname."
+        )
+    )
     @login_required
     @device_update_facts_api.expect(device_update_facts_model)
     def post(self):

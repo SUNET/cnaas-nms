@@ -43,9 +43,18 @@ Both API versions submit jobs using the same synchronous helper::
         kwargs={"hostnames": ["switch1"], "dry_run": True},
     )
 
-Call the helper from a synchronous FastAPI route, or use
-``starlette.concurrency.run_in_threadpool`` in an async route. Apply the
-endpoint's usual authorization and input validation before submission.
+Call the helper from a synchronous FastAPI route. Async routes can instead use
+``schedule_job_async(db, func, kwargs={...})`` with an
+``Annotated[AsyncSession, Depends(async_sqla_session)]`` dependency from
+``cnaas_nms.db.session``. The async helper adds and flushes the request in the
+caller's transaction; explicitly ``await db.commit()`` before returning an
+accepted response. To schedule multiple jobs, iterate in the caller and commit
+once after all submissions to keep the batch atomic.
+The dependency rolls back on errors and the FastAPI lifespan disposes its async
+connection pool on shutdown. Both submission helpers share the same validation
+and job construction logic.
+
+Apply the endpoint's usual authorization and input validation before submission.
 There is deliberately no public endpoint accepting arbitrary Python function
 references.
 

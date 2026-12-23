@@ -1,13 +1,16 @@
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Generator
 from contextlib import contextmanager
 
 from redis import ConnectionPool, StrictRedis
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, make_url
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from cnaas_nms.app_settings import app_settings
 
 _sessionmaker = None
+_async_engine: AsyncEngine | None = None
+_async_sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
 # Bound the wait for an unreachable dependency, so a request fails instead of
 # occupying a worker until the OS gives up on the TCP connection.
@@ -53,6 +56,32 @@ def sqla_session(**kwargs) -> Generator[Session, None, None]:
         raise
     finally:
         session.close()
+
+
+async def async_sqla_session() -> AsyncIterator[AsyncSession]:
+    """Provide an async session; callers explicitly commit successful write transactions."""
+    global _async_engine, _async_sessionmaker
+    if _async_sessionmaker is None:
+        _async_engine = create_async_engine(
+            make_url(app_settings.POSTGRES_DSN).set(drivername="postgresql+psycopg"),
+            pool_pre_ping=True,
+            connect_args={"connect_timeout": CONNECT_TIMEOUT},
+        )
+        _async_sessionmaker = async_sessionmaker(_async_engine, expire_on_commit=False)
+    async with _async_sessionmaker() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+async def close_async_db() -> None:
+    global _async_engine, _async_sessionmaker
+    if _async_engine is not None:
+        await _async_engine.dispose()
+        _async_engine = None
+        _async_sessionmaker = None
 
 
 @contextmanager

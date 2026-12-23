@@ -242,9 +242,7 @@ def test_executor_handoff_does_not_resubmit_unclaimed_job(postgresql, scheduler)
     apscheduler = scheduler.get_scheduler()
     apscheduler.add_listener(submitted.append, EVENT_JOB_SUBMITTED)
     try:
-        blockers = [
-            schedule_job(job_testfunc_blocking, when=1, scheduled_by="reader", kwargs={}) for _ in range(10)
-        ]
+        blockers = [schedule_job(job_testfunc_blocking, when=1, scheduled_by="reader", kwargs={}) for _ in range(10)]
         wait_for_status(blockers, JobStatus.RUNNING)
         job_id = schedule_job(job_testfunc_success, scheduled_by="reader", kwargs={})
         deadline = time.monotonic() + 5

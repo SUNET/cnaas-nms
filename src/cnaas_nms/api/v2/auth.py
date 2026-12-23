@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.exceptions import InvalidKeyError, InvalidTokenError
 
 from cnaas_nms.app_settings import api_settings, auth_settings
+from cnaas_nms.tools.oidc.token import Token
 from cnaas_nms.tools.security import MyBearerTokenValidator
 from cnaas_nms.version import __api_version__
 
@@ -16,9 +17,9 @@ bearer = HTTPBearer(auto_error=False)
 def require_login(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
-) -> None:
+) -> str | None:
     if not auth_settings.OIDC_ENABLED and not api_settings.JWT_ENABLED:
-        return
+        return "admin"
 
     token_string = credentials.credentials if credentials else None
     if not auth_settings.OIDC_ENABLED and token_string is None:
@@ -35,6 +36,14 @@ def require_login(
             permission_url = request.url.replace(path=permission_path)
             oauth_request = OAuth2Request(request.method, str(permission_url), headers=dict(request.headers))
             validator.validate_token(token, None, oauth_request)
+            if isinstance(token, Token):
+                identity = (
+                    token.decoded_token.get(auth_settings.OIDC_USERNAME_ATTRIBUTE)
+                    or token.decoded_token.get("client_id")
+                    or token.decoded_token.get("sub")
+                )
+                if isinstance(identity, str) and identity:
+                    return identity
         else:
             claims = jwt.decode(
                 token_string,
@@ -44,9 +53,11 @@ def require_login(
             )
             if claims.get("type", "access") != "access":
                 raise HTTPException(status_code=401, detail="Access token required")
+            return claims["sub"]
     except (InvalidTokenError, InvalidKeyError) as exc:
         raise HTTPException(
             status_code=401, detail="Invalid or expired token", headers={"WWW-Authenticate": "Bearer"}
         ) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="You don't have permission to execute this call") from exc
+    return None

@@ -44,6 +44,7 @@ dependencies = [
   "pluggy==1.6",
   "portalocker==4.4.0",
   "psycopg2-binary==2.9.13",
+  "psycopg[binary]==3.3.10",
   "pydantic==2.13.5",
   "pydantic-settings==2.15.0",
   "python-jose==3.5",

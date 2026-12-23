@@ -44,13 +44,22 @@ if is_coverage_enabled():
 def main_loop() -> None:
     sentry_init("scheduler")
     scheduler = Scheduler()
-    signal.signal(signal.SIGTERM, lambda signum, frame: scheduler.request_shutdown())
-    signal.signal(signal.SIGINT, lambda signum, frame: scheduler.request_shutdown())
+    stop_requested = False
+
+    def request_shutdown(signum, frame):
+        nonlocal stop_requested
+        stop_requested = True
+        scheduler.request_shutdown()
+
+    signal.signal(signal.SIGTERM, request_shutdown)
+    signal.signal(signal.SIGINT, request_shutdown)
 
     try:
         pmh = PluginManagerHandler()
         pmh.load_plugins()
         scheduler.start()
+        if stop_requested:
+            scheduler.request_shutdown()
         scheduler.wait()
     finally:
         scheduler.shutdown()

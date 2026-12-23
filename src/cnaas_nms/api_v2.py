@@ -1,4 +1,6 @@
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from html import escape
 
 from fastapi import FastAPI
@@ -6,8 +8,19 @@ from fastapi.openapi.docs import swagger_ui_default_parameters
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from cnaas_nms.api.v2 import router
+from cnaas_nms.db.session import close_async_db
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    try:
+        yield
+    finally:
+        await close_async_db()
+
 
 app = FastAPI(
+    lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
     title="CNaaS-NMS API",

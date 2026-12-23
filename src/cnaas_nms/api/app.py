@@ -1,10 +1,12 @@
 import sys
+from datetime import UTC, datetime
+from email.utils import format_datetime
 
 import werkzeug.exceptions
 from authlib.integrations.flask_client import OAuth
 from authlib.oauth2.rfc6749 import MissingAuthorizationError
 from engineio.payload import Payload
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager, decode_token
 from flask_jwt_extended.exceptions import InvalidHeaderError, NoAuthorizationError
@@ -47,6 +49,8 @@ from cnaas_nms.tools.security import get_oauth_token_info, oauth_required
 from cnaas_nms.version import __api_version__
 
 logger = get_logger()
+DEPRECATED_AT = int(datetime(2026, 12, 23, tzinfo=UTC).timestamp())
+SUNSET_AT = format_datetime(datetime(2027, 12, 31, tzinfo=UTC), usegmt=True)
 
 
 authorizations = {
@@ -120,7 +124,7 @@ app.config["RESTX_JSON"] = {"cls": CNaaSJSONEncoder}
 cors = CORS(
     app,
     resources={r"/api/*": {"origins": "*"}},
-    expose_headers=["Content-Type", "Authorization", "X-Total-Count", "Link", "Set-Cookie", "Cookie"],
+    expose_headers=["Content-Type", "Authorization", "X-Total-Count", "Link", "Set-Cookie", "Cookie", "Deprecation", "Sunset"],
     supports_credentials=True,
 )
 Payload.max_decode_packets = 500
@@ -221,6 +225,16 @@ def socketio_on_events(data: dict):
         return False
 
     join_room(sub.to_room())
+
+
+@app.after_request
+def add_deprecation_headers(response: Response) -> Response:
+    facts_path = f"/api/v1.0{device_update_facts_api.path}"
+    if request.method == "POST" and request.path == facts_path:
+        response.headers["Deprecation"] = f"@{DEPRECATED_AT}"
+        response.headers["Sunset"] = SUNSET_AT
+        response.headers.add("Link", '</api/v2/devices/facts>; rel="successor-version"')
+    return response
 
 
 # Log all requests, include username etc

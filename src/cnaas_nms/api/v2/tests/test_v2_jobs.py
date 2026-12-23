@@ -31,7 +31,7 @@ def client(monkeypatch, log_cache):
         yield client
 
 
-def test_logs_replay_then_follow_with_heartbeat(client, log_cache, monkeypatch):
+def test_v2_logs_replay_then_follow_with_heartbeat(client, log_cache, monkeypatch):
     fields = {"job_id": "42", "level": "INFO", "message": "line one\nline two"}
     log_cache.xread.side_effect = [
         [("job_logs:42", [("100-0", fields)])],
@@ -58,7 +58,7 @@ def test_logs_replay_then_follow_with_heartbeat(client, log_cache, monkeypatch):
     ]
 
 
-def test_logs_resume_after_last_event_id(client, log_cache, monkeypatch):
+def test_v2_logs_resume_after_last_event_id(client, log_cache, monkeypatch):
     log_cache.xread.return_value = []
     monkeypatch.setattr(jobs.Request, "is_disconnected", AsyncMock(side_effect=[False, True]))
 
@@ -79,7 +79,7 @@ def test_invalid_job_id_rejected(client, log_cache, job_id):
     log_cache.xread.assert_not_awaited()
 
 
-def test_logs_require_authentication(client, monkeypatch, log_cache):
+def test_v2_logs_require_authentication(client, monkeypatch, log_cache):
     monkeypatch.setattr(api_settings, "JWT_ENABLED", True)
     assert client.get("/api/v2/jobs/42/logs").status_code == 401
     log_cache.ping.assert_not_awaited()

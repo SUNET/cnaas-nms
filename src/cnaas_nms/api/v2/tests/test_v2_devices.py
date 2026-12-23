@@ -52,7 +52,7 @@ def client(monkeypatch, db):
         app.dependency_overrides.pop(async_sqla_session)
 
 
-def test_facts_schedules_unique_valid_devices_and_reports_errors(client, db):
+def test_v2_facts_schedules_unique_valid_devices_and_reports_errors(client, db):
     response = client.post("/api/v2/devices/facts", json={"device_ids": [2, 1, 2, 99, 3]})
 
     assert response.status_code == 202
@@ -70,7 +70,7 @@ def test_facts_schedules_unique_valid_devices_and_reports_errors(client, db):
     db.commit.assert_awaited_once()
 
 
-def test_facts_with_no_eligible_devices_returns_error(client, db):
+def test_v2_facts_with_no_eligible_devices_returns_error(client, db):
     response = client.post("/api/v2/devices/facts", json={"device_ids": [99, 3, 99]})
 
     assert response.status_code == 400
@@ -94,18 +94,18 @@ def test_facts_with_no_eligible_devices_returns_error(client, db):
         {"device_ids": [True]},
     ],
 )
-def test_facts_validates_device_ids(client, db, body):
+def test_v2_facts_validates_device_ids(client, db, body):
     assert client.post("/api/v2/devices/facts", json=body).status_code == 422
     db.add.assert_not_called()
 
 
-def test_facts_requires_authentication(client, db, monkeypatch):
+def test_v2_facts_requires_authentication(client, db, monkeypatch):
     monkeypatch.setattr(api_settings, "JWT_ENABLED", True)
     assert client.post("/api/v2/devices/facts", json={"device_ids": [1]}).status_code == 401
     db.execute.assert_not_awaited()
 
 
-def test_facts_records_authenticated_submitter(client, db, monkeypatch, tmp_path):
+def test_v2_facts_records_authenticated_submitter(client, db, monkeypatch, tmp_path):
     key = ec.generate_private_key(ec.SECP256R1())
     public_key = tmp_path / "public.pem"
     public_key.write_bytes(
@@ -156,7 +156,7 @@ def real_devices(postgresql, scheduler, monkeypatch):
 
 
 @pytest.mark.integration
-def test_facts_commits_jobs_using_async_database_dependency(real_devices):
+def test_v2_facts_commits_jobs_using_async_database_dependency(real_devices):
     device_ids, hostnames = real_devices
     with TestClient(app) as client:
         response = client.post("/api/v2/devices/facts", json={"device_ids": [*device_ids, device_ids[0], 2147483647]})
@@ -172,7 +172,7 @@ def test_facts_commits_jobs_using_async_database_dependency(real_devices):
 
 
 @pytest.mark.integration
-def test_facts_rolls_back_batch_on_submission_failure(real_devices, monkeypatch):
+def test_v2_facts_rolls_back_batch_on_submission_failure(real_devices, monkeypatch):
     device_ids, hostnames = real_devices
     submit = devices.schedule_job_async
     submissions = 0

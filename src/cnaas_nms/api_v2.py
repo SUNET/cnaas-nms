@@ -51,7 +51,7 @@ app = FastAPI(
 app.include_router(router)
 
 
-@app.get("/api/docs", include_in_schema=False)
+@app.get("/api/doc", include_in_schema=False)
 def swagger_docs() -> HTMLResponse:
     parameters = {**swagger_ui_default_parameters, **(app.swagger_ui_parameters or {})}
     # Callbacks must be emitted as JavaScript functions, not JSON strings.
@@ -80,10 +80,3 @@ def swagger_docs() -> HTMLResponse:
 </body>
 </html>"""
     )
-
-
-@app.get("/api/docs/", include_in_schema=False)
-@app.get("/api/v2/docs", include_in_schema=False)
-@app.get("/api/v2/redoc", include_in_schema=False)
-def redirect_docs() -> RedirectResponse:
-    return RedirectResponse("/api/docs", status_code=308)

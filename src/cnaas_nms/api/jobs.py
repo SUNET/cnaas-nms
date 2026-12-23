@@ -1,5 +1,4 @@
 import json
-import time
 from typing import Any
 
 from flask import make_response, request
@@ -7,10 +6,10 @@ from flask_restx import Namespace, Resource, fields
 from sqlalchemy import func
 
 from cnaas_nms.api.generic import build_filter, empty_result, pagination_headers
-from cnaas_nms.db.job import Job, JobStatus
+from cnaas_nms.db.job import InvalidJobError, Job, JobNotFoundError, JobStatus
 from cnaas_nms.db.joblock import Joblock
 from cnaas_nms.db.session import sqla_session
-from cnaas_nms.scheduler.scheduler import Scheduler
+from cnaas_nms.scheduler.client import cancel_job
 from cnaas_nms.tools.log import get_logger
 from cnaas_nms.tools.security import get_identity, login_required
 from cnaas_nms.version import __api_version__
@@ -129,9 +128,10 @@ class JobByIdApi(Resource):
             abort_reason += " (aborted by {})".format(get_identity())
 
             if job_status == JobStatus.SCHEDULED:
-                scheduler = Scheduler()
-                scheduler.remove_scheduled_job(job_id=job_id, abort_message=abort_reason)
-                time.sleep(2)
+                try:
+                    cancel_job(job_id=job_id, abort_message=abort_reason)
+                except (InvalidJobError, JobNotFoundError) as exc:
+                    return empty_result(status="error", data=str(exc)), 400
             elif job_status == JobStatus.RUNNING:
                 with sqla_session() as session:  # type: ignore
                     job = session.query(Job).filter(Job.id == job_id).one_or_none()

@@ -28,13 +28,6 @@ RUN uv pip install --no-cache . && \
 # Copy source code to build directory for patching
 COPY src/ /build/src/
 
-# Apply patches.
-# - swaggeruirequestintercept.patch: allows Swagger UI request interceptor
-#   to include credentials from browser local storage during manual API testing
-COPY docker/api/swaggeruirequestintercept.patch /tmp/
-RUN SITE_PACKAGES="$(/opt/cnaas/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" && \
-    patch -d "$SITE_PACKAGES" -p1 < /tmp/swaggeruirequestintercept.patch || true
-
 # Copy source code and alembic to venv location
 COPY src/ /opt/cnaas/venv/cnaas-nms/src/
 COPY alembic/ /opt/cnaas/venv/cnaas-nms/alembic/

@@ -60,10 +60,9 @@ The dev overlay automatically:
 - Clones integrationtest templates and settings repositories
 
 Access points:
-- API: https://localhost/api/v1.0/
-- Swagger UI: https://localhost/api/doc/
 
-Get a dev token for API access:
+- API: <https://localhost/api/v1.0>
+- Swagger UI (v1/v2 selector, defaults to v2): <https://localhost/api/docs>
 
 ```sh
 docker compose -f docker/docker-compose_test.yaml -f docker/docker-compose.dev.yaml exec cnaas_api cat /opt/cnaas/jwtcert/dev-token

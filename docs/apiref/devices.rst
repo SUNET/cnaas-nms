@@ -367,6 +367,50 @@ database. You can perform this action on both MANAGED and UNMANAGED devices.
 UNMANAGED devices might not be reachable so this could be a good test-call
 before moving the device back to the MANAGED state.
 
+``POST /api/v1.0/device_update_facts`` is deprecated as of 2026-12-23 and is
+marked deprecated in Swagger. Its planned retirement is 2027-12-31 at 00:00 UTC.
+Success and error responses include a ``Deprecation`` header for the deprecation
+date, a ``Sunset`` header for the retirement date, and a ``Link`` header with
+``rel="successor-version"`` pointing to ``/api/v2/devices/facts``.
+These headers announce the lifecycle dates; they do not automatically disable
+the endpoint.
+When migrating, replace the v1 ``hostname`` payload with v2 ``device_ids``.
+
+Update facts in bulk (API v2)
+----------------------------
+
+``POST /api/v2/devices/facts`` starts a facts-refresh action, rather than replacing
+facts supplied by the caller. Send a non-empty list of positive integer device
+IDs::
+
+   curl -X POST https://localhost/api/v2/devices/facts \
+     -H "Authorization: Bearer $TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"device_ids": [9, 10, 9, 999]}'
+
+The endpoint schedules one ``update_facts`` job per unique existing device in
+``MANAGED`` or ``UNMANAGED`` state. Missing devices and invalid states are
+reported without preventing valid devices from being scheduled. A successful
+submission returns HTTP 202::
+
+   {
+     "jobs": [
+       {"device_id": 9, "job_id": 101},
+       {"device_id": 10, "job_id": 102}
+     ],
+     "errors": [
+       {"device_id": 999, "detail": "Device not found"}
+     ]
+   }
+
+If no device is eligible, HTTP 400 is returned with details and no jobs are
+created. Invalid request shapes or IDs return HTTP 422. All accepted jobs are
+committed in one transaction before the response; a database/submission failure
+rolls back the batch. HTTP 202 means queued, not that facts have already been
+updated. Job logs are available through ``GET /api/v2/jobs/{job_id}/logs``.
+The endpoint uses the normal v2 authentication and ``POST /device/facts``
+endpoint permission checks.
+
 Update interfaces
 -----------------
 

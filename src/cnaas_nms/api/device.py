@@ -45,7 +45,7 @@ from cnaas_nms.devicehandler.sync_history import (
     get_sync_events,
     remove_sync_events,
 )
-from cnaas_nms.scheduler.scheduler import Scheduler
+from cnaas_nms.scheduler.client import schedule_job
 from cnaas_nms.tools.log import get_logger
 from cnaas_nms.tools.security import get_identity, login_required
 from cnaas_nms.version import __api_version__
@@ -291,8 +291,7 @@ class DeviceByIdApi(Resource):
 
         if json_data and "factory_default" in json_data:
             if isinstance(json_data["factory_default"], bool) and json_data["factory_default"] is True:
-                scheduler = Scheduler()
-                job_id = scheduler.add_onetime_job(
+                job_id = schedule_job(
                     "cnaas_nms.devicehandler.erase:device_erase",
                     when=1,
                     scheduled_by=get_identity(),
@@ -548,8 +547,7 @@ class DeviceInitApi(Resource):
                 and dev.management_ip
                 and dev.device_type is not DeviceType.UNKNOWN
             ):
-                scheduler = Scheduler()
-                job_id = scheduler.add_onetime_job(
+                job_id = schedule_job(
                     "cnaas_nms.devicehandler.init_device:init_device_step2",
                     when=init_delay_seconds,
                     scheduled_by=get_identity(),
@@ -581,16 +579,14 @@ class DeviceInitApi(Resource):
         if job_kwargs["device_type"] == DeviceType.ACCESS.name:
             del job_kwargs["device_type"]
             del job_kwargs["neighbors"]
-            scheduler = Scheduler()
-            job_id = scheduler.add_onetime_job(
+            job_id = schedule_job(
                 "cnaas_nms.devicehandler.init_device:init_access_device_step1",
                 when=init_delay_seconds,
                 scheduled_by=get_identity(),
                 kwargs=job_kwargs,
             )
         elif job_kwargs["device_type"] in [DeviceType.CORE.name, DeviceType.DIST.name]:
-            scheduler = Scheduler()
-            job_id = scheduler.add_onetime_job(
+            job_id = schedule_job(
                 "cnaas_nms.devicehandler.init_device:init_fabric_device_step1",
                 when=init_delay_seconds,
                 scheduled_by=get_identity(),
@@ -890,8 +886,7 @@ class DeviceSyncApi(Resource):
             _, total_count, _ = inventory_selector(nr, resync=kwargs["resync"])
         else:
             return empty_result(status="error", data="No devices to synchronize were specified"), 400
-        scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.devicehandler.sync_devices:sync_devices", when=1, scheduled_by=get_identity(), kwargs=kwargs
         )
 
@@ -932,8 +927,7 @@ class DeviceSyncHostnameApi(Resource):
         kwargs["hostnames"] = [hostname]
         what = hostname
 
-        scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.devicehandler.sync_devices:sync_devices",
             when=1,
             scheduled_by=get_identity(),
@@ -950,6 +944,13 @@ class DeviceSyncHostnameApi(Resource):
 
 
 class DeviceUpdateFactsApi(Resource):
+    @device_update_facts_api.deprecated
+    @device_update_facts_api.doc(
+        description=(
+            "Deprecated since 2026-12-23. Scheduled for retirement on 2027-12-31 at 00:00 UTC. "
+            "Use POST /api/v2/devices/facts with device_ids instead of hostname."
+        )
+    )
     @login_required
     @device_update_facts_api.expect(device_update_facts_model)
     def post(self):
@@ -975,8 +976,7 @@ class DeviceUpdateFactsApi(Resource):
         else:
             return empty_result(status="error", data="No target to be updated was specified"), 400
 
-        scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.devicehandler.update:update_facts", when=1, scheduled_by=get_identity(), kwargs=kwargs
         )
 
@@ -1054,8 +1054,7 @@ class DeviceUpdateInterfacesApi(Resource):
         if "delete_all" in json_data and isinstance(json_data["delete_all"], bool) and json_data["delete_all"]:
             kwargs["delete_all"] = True
 
-        scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.devicehandler.update:update_interfacedb", when=1, scheduled_by=get_identity(), kwargs=kwargs
         )
 
@@ -1253,8 +1252,7 @@ class DevicePreviousConfigApi(Resource):
 
         apply_kwargs["config"] = config
 
-        scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.devicehandler.sync_devices:apply_config",
             when=1,
             scheduled_by=get_identity(),
@@ -1291,8 +1289,7 @@ class DeviceApplyConfigApi(Resource):
 
         apply_kwargs["config"] = json_data["full_config"]
 
-        scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.devicehandler.sync_devices:apply_config",
             when=1,
             scheduled_by=get_identity(),
@@ -1348,8 +1345,7 @@ class DeviceCertApi(Resource):
             return empty_result(status="error", data="No devices were specified"), 400
 
         if action == "RENEW":
-            scheduler = Scheduler()
-            job_id = scheduler.add_onetime_job(
+            job_id = schedule_job(
                 "cnaas_nms.devicehandler.cert:renew_cert", when=1, scheduled_by=get_identity(), kwargs=kwargs
             )
 

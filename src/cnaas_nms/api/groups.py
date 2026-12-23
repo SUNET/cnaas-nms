@@ -66,6 +66,13 @@ def groups_osversion_populate(group_name: str):
 
 
 class GroupsApi(Resource):
+    @api.deprecated
+    @api.doc(
+        description=(
+            "Deprecated since 2026-12-23. Scheduled for retirement on 2027-12-31 at 00:00 UTC. "
+            "Use GET /api/v2/groups instead."
+        )
+    )
     @login_required
     def get(self):
         """Get all groups"""
@@ -74,6 +81,13 @@ class GroupsApi(Resource):
 
 
 class GroupsApiByName(Resource):
+    @api.deprecated
+    @api.doc(
+        description=(
+            "Deprecated since 2026-12-23. Scheduled for retirement on 2027-12-31 at 00:00 UTC. "
+            "Use GET /api/v2/groups/<group_name> instead."
+        )
+    )
     @login_required
     def get(self, group_name):
         """Get a single group by name"""
@@ -88,6 +102,13 @@ class GroupsApiByName(Resource):
 
 class GroupsApiByNameOsversion(Resource):
     @login_required
+    @api.deprecated
+    @api.doc(
+        description=(
+            "Deprecated since 2026-12-23. Scheduled for retirement on 2027-12-31 at 00:00 UTC. "
+            "Use GET /api/v2/groups/<group_name> instead and use the device_ids to fetch facts for specific devices using GET devices"
+        )
+    )
     def get(self, group_name):
         """Get os version of all devices in a group"""
         try:

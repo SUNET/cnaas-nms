@@ -55,6 +55,7 @@ class Job(cnaas_nms.db.base.Base):
     start_time = mapped_column(DateTime)
     finish_time = mapped_column(DateTime, index=True)
     function_name = mapped_column(Unicode(255))
+    callable_path = mapped_column(Unicode(512), nullable=True)
     scheduled_by = mapped_column(Unicode(255))
     comment = mapped_column(Unicode(255))
     ticket_ref = mapped_column(Unicode(32), index=True)
@@ -70,6 +71,8 @@ class Job(cnaas_nms.db.base.Base):
         """Return JSON serializable dict."""
         d = {}
         for col in self.__table__.columns:
+            if col.name == "callable_path":
+                continue
             value = getattr(self, col.name)
             if issubclass(value.__class__, enum.Enum):
                 value = value.name

@@ -3,8 +3,6 @@
 if [ -f "/tmp/pre-exec.lock" ]
 then
 	exit 0
-else
-	touch "/tmp/pre-exec.lock"
 fi
 
 cp /etc/cnaas-nms/repository.yml /tmp/repository.yml.original
@@ -38,3 +36,5 @@ if [ $? -ne 0 ]; then
     echo "Error: Failed to run Alembic"
     exit 1
 fi
+
+touch /tmp/pre-exec.lock

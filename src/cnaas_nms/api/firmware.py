@@ -13,7 +13,7 @@ from cnaas_nms.db.session import sqla_session
 from cnaas_nms.db.settings import get_groups
 from cnaas_nms.devicehandler.nornir_helper import cnaas_init, inventory_selector
 from cnaas_nms.devicehandler.upgradeorder import determine_upgrade_order
-from cnaas_nms.scheduler.scheduler import Scheduler
+from cnaas_nms.scheduler.client import schedule_job
 from cnaas_nms.scheduler.wrapper import job_wrapper
 from cnaas_nms.tools.log import get_logger
 from cnaas_nms.tools.security import get_identity, login_required
@@ -110,8 +110,7 @@ class FirmwareApi(Resource):
 
         kwargs["verify_tls"] = json_data["verify_tls"]
 
-        scheduler: Scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.api.firmware:download_firmware_to_nms", when=1, scheduled_by=get_identity(), kwargs=kwargs
         )
         res = empty_result(data="Scheduled job to download firmware")
@@ -283,8 +282,7 @@ class FirmwareUpgradeApi(Resource):
                 logger.exception(f"Exception when scheduling job: {e}")
                 return empty_result(status="error", data=f"Invalid date format, should be: {date_format}"), 400
 
-        scheduler: Scheduler = Scheduler()
-        job_id = scheduler.add_onetime_job(
+        job_id = schedule_job(
             "cnaas_nms.devicehandler.firmware:device_upgrade",
             when=seconds,
             scheduled_by=get_identity(),

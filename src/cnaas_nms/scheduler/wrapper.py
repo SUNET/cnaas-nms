@@ -3,7 +3,7 @@ import threading
 import traceback
 from typing import Optional
 
-from cnaas_nms.db.job import Job
+from cnaas_nms.db.job import Job, JobStatus
 from cnaas_nms.db.session import redis_session, sqla_session
 from cnaas_nms.scheduler.jobresult import JobResult
 from cnaas_nms.scheduler.thread_data import set_thread_data, thread_data
@@ -55,30 +55,33 @@ def job_wrapper(func):
             errmsg = "Missing job_id when starting job for {}".format(func.__name__)
             logger.error(errmsg)
             raise ValueError(errmsg)
-        progress_funcitons = ["sync_devices", "device_upgrade", "confirm_devices"]
+        progress_functions = ["sync_devices", "device_upgrade", "confirm_devices"]
         with sqla_session() as session:  # type: ignore
-            job = session.query(Job).filter(Job.id == job_id).one_or_none()
+            job = session.query(Job).filter(Job.id == job_id).with_for_update().one_or_none()
             if not job:
                 errmsg = "Could not find job_id {} in database".format(job_id)
                 logger.error(errmsg)
                 raise ValueError(errmsg)
+            if job.status != JobStatus.SCHEDULED:
+                logger.info("Skipping job %s in state %s", job_id, job.status.name)
+                return None
+            kwargs = dict(kwargs)
             kwargs["job_id"] = job_id
             # Don't send new function name unless it was set to "wrapper"
             function_name = None
             if job.function_name == "wrapper":
                 function_name = func.__name__
             job.start_job(function_name=function_name)
-            if func.__name__ in progress_funcitons:
-                stop_event = threading.Event()
-                device_thread = threading.Thread(target=update_device_progress_thread, args=(stop_event, job_id))
-                device_thread.start()
+        if func.__name__ in progress_functions:
+            stop_event = threading.Event()
+            device_thread = threading.Thread(target=update_device_progress_thread, args=(stop_event, job_id))
+            device_thread.start()
         try:
             set_thread_data(job_id)
             # kwargs is contained in an item called kwargs because of the apscheduler.add_job call
             res = func(**kwargs)
             if job_id:
                 res = insert_job_id(res, job_id)
-            del thread_data.job_id
         except Exception as e:
             tb = traceback.format_exc()
             logger.warning("Exception traceback in job_wrapper: {}".format(tb))
@@ -88,13 +91,13 @@ def job_wrapper(func):
                     errmsg = "Could not find job_id {} in database".format(job_id)
                     logger.error(errmsg)
                     raise ValueError(errmsg)
-                if func.__name__ in progress_funcitons:
+                if func.__name__ in progress_functions:
                     stop_event.set()
                 job.finish_exception(e, tb)
                 session.commit()
             raise e
         else:
-            if func.__name__ in progress_funcitons:
+            if func.__name__ in progress_functions:
                 stop_event.set()
                 device_thread.join()
             with sqla_session() as session:  # type: ignore
@@ -106,5 +109,9 @@ def job_wrapper(func):
                 job.finish_success(res, find_nextjob(res))
                 session.commit()
             return res
+        finally:
+            if hasattr(thread_data, "job_id"):
+                del thread_data.job_id
 
+    setattr(wrapper, "_cnaas_job_wrapper", True)
     return wrapper

@@ -55,35 +55,11 @@ if is_coverage_enabled():
 def get_app():
     sentry_init("api")
 
-    from cnaas_nms.db.job import Job
-    from cnaas_nms.db.joblock import Joblock
-    from cnaas_nms.db.session import sqla_session
     from cnaas_nms.plugins.pluginmanager import PluginManagerHandler
-    from cnaas_nms.scheduler.scheduler import Scheduler
-
-    # If running inside uwsgi, a separate "mule" will run the scheduler
-    try:
-        import uwsgi  # noqa: F401
-
-        print("Running inside uwsgi")  # noqa: T001
-    except ModuleNotFoundError, ImportError:
-        scheduler = Scheduler()
-        scheduler.start()
 
     pmh = PluginManagerHandler()
     pmh.load_plugins()
 
-    try:
-        with sqla_session() as session:  # type: ignore
-            Joblock.clear_locks(session)
-    except Exception as e:
-        print("Unable to clear old locks from database at startup: {}".format(str(e)))  # noqa: T001
-
-    try:
-        with sqla_session() as session:  # type: ignore
-            Job.clear_jobs(session)
-    except Exception as e:
-        print("Unable to clear jobs with invalid states: {}".format(str(e)))  # noqa: T001
     return app.app
 
 

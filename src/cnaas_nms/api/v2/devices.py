@@ -1,35 +1,21 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cnaas_nms.api.v2.auth import require_login
+from cnaas_nms.api.v2.schemas.devices import (
+    DeviceSchedulingError,
+    FactsUpdateRequest,
+    FactsUpdateResponse,
+    ScheduledDeviceJob,
+)
 from cnaas_nms.db.device import Device, DeviceState
 from cnaas_nms.db.session import async_sqla_session
 from cnaas_nms.scheduler.client import schedule_job_async
 
 router = APIRouter(prefix="/devices", tags=["devices"])
-
-
-class FactsUpdateRequest(BaseModel):
-    device_ids: list[Annotated[int, Field(gt=0, le=2147483647, strict=True)]] = Field(min_length=1)
-
-
-class ScheduledDeviceJob(BaseModel):
-    device_id: int
-    job_id: int
-
-
-class DeviceSchedulingError(BaseModel):
-    device_id: int
-    detail: str
-
-
-class FactsUpdateResponse(BaseModel):
-    jobs: list[ScheduledDeviceJob]
-    errors: list[DeviceSchedulingError]
 
 
 @router.post("/facts", status_code=status.HTTP_202_ACCEPTED)

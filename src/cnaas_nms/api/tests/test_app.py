@@ -63,7 +63,7 @@ def test_facts_deprecation_headers_on_success_and_errors(monkeypatch, status_cod
         ("POST", f"/api/{__api_version__}/device_update_interfaces"),
     ],
 )
-def test_deprecation_headers_only_apply_to_facts_post(monkeypatch, method, path):
+def test_deprecation_headers_only_apply_to_configured_methods(monkeypatch, method, path):
     monkeypatch.setattr(app.app, "wsgi_app", partial(Flask.wsgi_app, app.app))
     endpoint = next(rule.endpoint for rule in app.app.url_map.iter_rules() if rule.rule == path)
     monkeypatch.setitem(app.app.view_functions, endpoint, lambda: ({"message": "test"}, 200))
@@ -73,6 +73,66 @@ def test_deprecation_headers_only_apply_to_facts_post(monkeypatch, method, path)
     assert "Deprecation" not in response.headers
     assert "Sunset" not in response.headers
     assert '</api/v2/devices/facts>; rel="successor-version"' not in response.headers.getlist("Link")
+
+
+@pytest.mark.parametrize(
+    ("rule_path", "path", "successor"),
+    [
+        ("/groups", "/groups", "/api/v2/groups"),
+        ("/groups/<string:group_name>", "/groups/ACCESS", "/api/v2/groups/ACCESS"),
+        (
+            "/groups/<string:group_name>/os_version",
+            "/groups/ACCESS/os_version",
+            "/api/v2/groups/ACCESS",
+        ),
+        (
+            "/groups/<string:group_name>",
+            "/groups/access%20core",
+            "/api/v2/groups/access%20core",
+        ),
+    ],
+)
+def test_group_deprecation_headers_match_route_patterns(monkeypatch, rule_path, path, successor):
+    monkeypatch.setattr(app.app, "wsgi_app", partial(Flask.wsgi_app, app.app))
+    prefix = f"/api/{__api_version__}"
+    endpoint = next(rule.endpoint for rule in app.app.url_map.iter_rules() if rule.rule == prefix + rule_path)
+    monkeypatch.setitem(app.app.view_functions, endpoint, lambda **kwargs: ({"message": "test"}, 404))
+
+    response = app.app.test_client().get(prefix + path)
+
+    assert response.status_code == 404
+    assert response.headers["Deprecation"] == "@1797984000"
+    assert response.headers["Sunset"] == "Fri, 31 Dec 2027 00:00:00 GMT"
+    assert response.headers["Link"] == f'<{successor}>; rel="successor-version"'
+
+
+def test_deprecation_headers_use_endpoint_configuration(monkeypatch):
+    path = f"/api/{__api_version__}/groups"
+    monkeypatch.setitem(
+        app.DEPRECATED_ENDPOINTS,
+        path,
+        {
+            "deprecated_at": 1688169599,
+            "sunset_at": "Sat, 01 Jan 2028 00:00:00 GMT",
+            "link": "/api/v2/replacement",
+            "methods": ["GET"],
+        },
+    )
+    with app.app.test_request_context(path):
+        response = app.add_deprecation_headers(app.app.response_class())
+
+    assert response.headers["Deprecation"] == "@1688169599"
+    assert response.headers["Sunset"] == "Sat, 01 Jan 2028 00:00:00 GMT"
+    assert response.headers["Link"] == '</api/v2/replacement>; rel="successor-version"'
+
+
+def test_unmatched_routes_have_no_deprecation_headers(monkeypatch):
+    monkeypatch.setattr(app.app, "wsgi_app", partial(Flask.wsgi_app, app.app))
+
+    response = app.app.test_client().get("/api/no-such-endpoint")
+
+    assert "Deprecation" not in response.headers
+    assert "Sunset" not in response.headers
 
 
 def test_swagger_marks_facts_update_deprecated():

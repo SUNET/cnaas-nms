@@ -1,6 +1,8 @@
 import sys
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from typing import TypedDict
+from urllib.parse import quote
 
 import werkzeug.exceptions
 from authlib.integrations.flask_client import OAuth
@@ -52,6 +54,40 @@ logger = get_logger()
 DEPRECATED_AT = int(datetime(2026, 12, 23, tzinfo=UTC).timestamp())
 SUNSET_AT = format_datetime(datetime(2027, 12, 31, tzinfo=UTC), usegmt=True)
 
+
+class DeprecatedEndpoint(TypedDict):
+    deprecated_at: int
+    sunset_at: str
+    link: str
+    methods: list[str]
+
+
+DEPRECATED_ENDPOINTS: dict[str, DeprecatedEndpoint] = {
+    "/api/v1.0/groups": {
+        "deprecated_at": DEPRECATED_AT,
+        "sunset_at": SUNSET_AT,
+        "link": "/api/v2/groups",
+        "methods": ["GET"],
+    },
+    "/api/v1.0/groups/<string:group_name>": {
+        "deprecated_at": DEPRECATED_AT,
+        "sunset_at": SUNSET_AT,
+        "link": "/api/v2/groups/<group_name>",
+        "methods": ["GET"],
+    },
+    "/api/v1.0/groups/<string:group_name>/os_version": {
+        "deprecated_at": DEPRECATED_AT,
+        "sunset_at": SUNSET_AT,
+        "link": "/api/v2/groups/<group_name>",
+        "methods": ["GET"],
+    },
+    "/api/v1.0/device_update_facts": {
+        "deprecated_at": DEPRECATED_AT,
+        "sunset_at": SUNSET_AT,
+        "link": "/api/v2/devices/facts",
+        "methods": ["POST"],
+    },
+}
 
 authorizations = {
     "apikey": {
@@ -238,11 +274,17 @@ def socketio_on_events(data: dict):
 
 @app.after_request
 def add_deprecation_headers(response: Response) -> Response:
-    facts_path = f"/api/v1.0{device_update_facts_api.path}"
-    if request.method == "POST" and request.path == facts_path:
-        response.headers["Deprecation"] = f"@{DEPRECATED_AT}"
-        response.headers["Sunset"] = SUNSET_AT
-        response.headers.add("Link", '</api/v2/devices/facts>; rel="successor-version"')
+    if request.url_rule is None:
+        return response
+    deprecation = DEPRECATED_ENDPOINTS.get(request.url_rule.rule)
+    if deprecation is None or request.method not in deprecation["methods"]:
+        return response
+    successor = deprecation["link"]
+    for name, value in (request.view_args or {}).items():
+        successor = successor.replace(f"<{name}>", quote(str(value), safe=""))
+    response.headers["Deprecation"] = f"@{deprecation['deprecated_at']}"
+    response.headers["Sunset"] = deprecation["sunset_at"]
+    response.headers.add("Link", f'<{successor}>; rel="successor-version"')
     return response
 
 

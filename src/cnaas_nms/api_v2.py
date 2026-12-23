@@ -5,7 +5,7 @@ from html import escape
 
 from fastapi import FastAPI
 from fastapi.openapi.docs import swagger_ui_default_parameters
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse
 
 from cnaas_nms.api.v2 import router
 from cnaas_nms.db.session import close_async_db

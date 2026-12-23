@@ -8,7 +8,7 @@ from cnaas_nms.api.v2.schemas.groups import GroupOne, GroupsList
 from cnaas_nms.db.device import Device
 from cnaas_nms.db.session import async_sqla_session
 from cnaas_nms.db.settings import get_group_settings
-from cnaas_nms.db.settings_fields.groups import f_group
+from cnaas_nms.db.settings_fields.groups import f_groups
 from cnaas_nms.db.settings_fields.shared import GroupName
 
 router = APIRouter(prefix="/groups", tags=["groups"])
@@ -17,18 +17,23 @@ router = APIRouter(prefix="/groups", tags=["groups"])
 @router.get("")
 async def list_groups() -> GroupsList:
     groups, _ = get_group_settings()  # type: ignore
-    return GroupsList(groups=list(groups.keys()))
+    assert groups is not None
+    assert isinstance(groups, f_groups)
+
+    group_names = [f.name for f in groups.groups or []]
+
+    return GroupsList(groups=set(group_names))
 
 
 @router.get("/{group_name}")
 async def get_group_(db: Annotated[AsyncSession, Depends(async_sqla_session)], group_name: GroupName) -> GroupOne:
     groups, _ = get_group_settings()  # type: ignore
-    group: f_group = groups.get(group_name)
+    group = next((g for g in groups.groups or [] if g.name == group_name), None)
     if group is None:
         raise HTTPException(status_code=404, detail="No such group found")
 
     devices = group.devices or []
-    device_filter = dict(group.device_filter or {})
+    device_filter = group.device_filter.model_dump(exclude_none=True) if group.device_filter else {}
 
     # Match either the hostname or the device filter regex patterns
     match_stmt = and_(
@@ -44,6 +49,6 @@ async def get_group_(db: Annotated[AsyncSession, Depends(async_sqla_session)], g
     return GroupOne(
         name=group_name,
         group_priority=group.group_priority,
-        templates_branch=group.templates_branch if group.templates_branch else "",
+        templates_branch=group.templates_branch,
         device_ids=device_ids,
     )

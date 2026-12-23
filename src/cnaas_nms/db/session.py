@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from redis import StrictRedis
+from redis import ConnectionPool, StrictRedis
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -12,6 +12,16 @@ _sessionmaker = None
 # Bound the wait for an unreachable dependency, so a request fails instead of
 # occupying a worker until the OS gives up on the TCP connection.
 CONNECT_TIMEOUT = 5
+
+_redis_pool = ConnectionPool(
+    host=app_settings.REDIS_HOSTNAME,
+    port=app_settings.REDIS_PORT,
+    encoding="utf-8",
+    decode_responses=True,
+    socket_connect_timeout=CONNECT_TIMEOUT,
+    socket_timeout=CONNECT_TIMEOUT,
+)
+redis_client = StrictRedis(connection_pool=_redis_pool)
 
 
 def _get_session():
@@ -56,12 +66,5 @@ def sqla_execute(**kwargs):
 
 @contextmanager
 def redis_session(**kwargs):
-    with StrictRedis(
-        host=app_settings.REDIS_HOSTNAME,
-        port=app_settings.REDIS_PORT,
-        encoding="utf-8",
-        decode_responses=True,
-        socket_connect_timeout=CONNECT_TIMEOUT,
-        socket_timeout=CONNECT_TIMEOUT,
-    ) as conn:
+    with StrictRedis(connection_pool=_redis_pool) as conn:
         yield conn

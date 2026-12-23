@@ -107,6 +107,32 @@ It's also possible to query a single job by job ID:
    curl http://hostname/api/v1.0/job/5
 
 
+Stream job logs (API v2)
+-----------------------
+
+The FastAPI sidecar exposes ``GET /api/v2/jobs/{job_id}/logs`` as an
+authenticated Server-Sent Events (SSE) stream. It uses the same authentication
+and endpoint permission checks as the other v2 endpoints.
+
+::
+
+   curl -N -H "Authorization: Bearer $TOKEN" https://hostname/api/v2/jobs/5/logs
+
+The stream first replays cached records for the job, then follows new records.
+Each event has a Redis stream ID and JSON data:
+
+::
+
+   id: 1797955200000-0
+   event: log
+   data: {"job_id": "5", "level": "INFO", "module": "sync_devices", "timestamp": "1797955200.0", "message": "Starting sync"}
+
+To resume after the last received record, send its ID in the ``Last-Event-ID``
+header. Multiline messages and tracebacks are JSON-escaped within a single event.
+Idle connections receive keep-alive comments every 15 seconds. Clients should
+close the stream when no longer needed; it stays open even if the job is finished
+or has no cached logs.
+
 Abort scheduled job
 -------------------
 

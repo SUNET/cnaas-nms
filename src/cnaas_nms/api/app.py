@@ -124,7 +124,16 @@ app.config["RESTX_JSON"] = {"cls": CNaaSJSONEncoder}
 cors = CORS(
     app,
     resources={r"/api/*": {"origins": "*"}},
-    expose_headers=["Content-Type", "Authorization", "X-Total-Count", "Link", "Set-Cookie", "Cookie", "Deprecation", "Sunset"],
+    expose_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-Total-Count",
+        "Link",
+        "Set-Cookie",
+        "Cookie",
+        "Deprecation",
+        "Sunset",
+    ],
     supports_credentials=True,
 )
 Payload.max_decode_packets = 500

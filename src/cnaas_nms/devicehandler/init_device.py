@@ -574,7 +574,9 @@ def init_access_device_step1(
             ztp_device_id = dev.id
             logger.info(
                 f"Replacing device {new_hostname}, "
-                + f"serial: {replace_dev.serial} -> {new_serial}, model: {replace_dev.model} -> {new_model}"  # type: ignore
+                + f"serial: {replace_dev.serial} -> {new_serial}, "  # type: ignore[union-attr]
+                + f"model: {replace_dev.model} -> {new_model}, "  # type: ignore[union-attr]
+                + f"platform: {replace_dev.platform} -> {new_platform}"  # type: ignore[union-attr]
             )
             logger.info(
                 f"Replacing device {new_hostname}, " + f"removing device ID {dev.id} and keeping {replace_dev.id}"  # type: ignore

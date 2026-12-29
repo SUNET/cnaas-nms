@@ -1123,10 +1123,7 @@ def discover_device(
             dev = session.query(Device).filter(Device.ztp_mac == ztp_mac).one_or_none()
             if dev is None:
                 raise ValueError("Device with ztp_mac {} not found".format(ztp_mac))
-            dev.serial = facts["serial_number"][:64]
-            dev.vendor = facts["vendor"][:64]
-            dev.model = facts["model"][:64]
-            dev.os_version = facts["os_version"][:64]
+            set_facts(dev, facts)
             dev.state = DeviceState.DISCOVERED
             dev.last_seen = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)  # type: ignore
             new_hostname = dev.hostname

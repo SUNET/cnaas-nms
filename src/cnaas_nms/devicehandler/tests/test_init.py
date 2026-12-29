@@ -5,6 +5,7 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from nornir.core.inventory import ConnectionOptions
 from nornir_napalm.plugins.tasks import napalm_configure
 from nornir_utils.plugins.functions import print_result
@@ -14,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 import cnaas_nms.devicehandler.init_device
 from cnaas_nms.api import app
 from cnaas_nms.api.tests.app_wrapper import TestAppWrapper
-from cnaas_nms.db.device import Device, DeviceError, DeviceState, DeviceType
+from cnaas_nms.db.device import CpuArchitecture, Device, DeviceError, DeviceState, DeviceType
 from cnaas_nms.db.interface import Interface, InterfaceConfigType
 from cnaas_nms.db.job import Job
 from cnaas_nms.db.linknet import Linknet
@@ -24,6 +25,65 @@ from cnaas_nms.db.stackmember import Stackmember
 from cnaas_nms.devicehandler.update import reset_interfacedb, update_interfacedb_worker
 from cnaas_nms.scheduler.scheduler import Scheduler
 from cnaas_nms.tools.yaml import yaml_safe_load
+
+
+@pytest.mark.parametrize(
+    "platform,model,os_version,expected_arch",
+    [
+        ("eos", "DCS-7050SX3-48YC8-F", "4.32.6.1M-42619567.43261M", CpuArchitecture.X86_32),
+        ("eos", "CCS-710XP-12TH-2S", "4.32.6.1M-42619567.43261M", CpuArchitecture.ARM64),
+        ("eos", "DCS-7050X4", "4.32.6.1M-42619567.43261M", CpuArchitecture.X86_64),
+        ("ios", "C9200-24T", "Someverylongversionstringthatislongerthan64characterslongandkeepsgoing", None),
+    ],
+)
+def test_discover_device_sets_facts(platform, model, os_version, expected_arch):
+    dev = Device(
+        hostname="discovered-a1",
+        platform=platform,
+        state=DeviceState.DHCP_BOOT,
+        device_type=DeviceType.UNKNOWN,
+        ztp_mac="00:11:22:33:44:55",
+        dhcp_ip="192.0.2.1",
+    )
+    facts = {
+        "serial_number": "s" * 70,
+        "vendor": "Arista" if platform == "eos" else "Cisco",
+        "model": model,
+        "os_version": os_version,
+    }
+    nrresult = MagicMock()
+    nrresult.failed = False
+    nrresult[dev.hostname][0].result = {"facts": facts}
+
+    with (
+        patch.object(cnaas_nms.devicehandler.init_device, "sqla_session") as mock_session,
+        patch("cnaas_nms.devicehandler.nornir_helper.cnaas_init") as mock_nornir,
+        patch("cnaas_nms.devicehandler.os_specifics.arista_models.get_settings", return_value=({}, {})),
+    ):
+        session = mock_session.return_value.__enter__.return_value
+        session.query.return_value.filter.return_value.one_or_none.return_value = dev
+        nr_filtered = mock_nornir.return_value.filter.return_value
+        nr_filtered.run.return_value = nrresult
+
+        result = cnaas_nms.devicehandler.init_device.discover_device.__wrapped__(
+            ztp_mac=dev.ztp_mac, dhcp_ip=str(dev.dhcp_ip), iteration=1
+        )
+
+    assert dev.cpu_arch == expected_arch
+    assert dev.serial == facts["serial_number"][:64]
+    assert dev.vendor == facts["vendor"]
+    assert dev.model == model
+    assert dev.os_version == os_version[:64]
+    # os_version is present
+    assert dev.os_version
+    # Make sure that the OS version is truncated to 64 characters if it's longer
+    assert len(dev.os_version) <= 64
+    assert dev.state == DeviceState.DISCOVERED
+    assert dev.last_seen is not None
+    assert result.nrresult is nrresult
+    nr_filtered.run.assert_called_with(
+        task=cnaas_nms.devicehandler.init_device.set_hostname_task, new_hostname=dev.hostname
+    )
 
 
 class InitTests(unittest.TestCase):

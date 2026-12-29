@@ -1,6 +1,8 @@
-from typing import Annotated
+from typing import Annotated, Self
 
 from annotated_types import Ge, Le
+from napalm import get_network_driver
+from napalm.base.exceptions import ModuleImportError
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pydantic.functional_validators import AfterValidator
 
@@ -15,6 +17,7 @@ from cnaas_nms.db.settings_fields.shared import (
     VlanOptionEnum,
     vni_range_required_check,
 )
+from cnaas_nms.tools.log import get_logger
 
 
 class f_ntp_server(BaseModel):
@@ -90,13 +93,58 @@ class f_user(BaseModel):
     username: str
     ssh_key: str | None = None
     uid: int | None = None
+    password_hashes: dict[str, str] = Field(default_factory=dict)
+    permissions: dict[str, str] = Field(default_factory=dict)
+
+    # Legacy vendor-specific fields (deprecated)
+    # Should be removed in a future version
     password_hash_arista: str | None = None
     password_hash_cisco: str | None = None
     password_hash_juniper: str | None = None
     permission_arista: str | None = None
     permission_cisco: str | None = None
     permission_juniper: str | None = None
+
     groups: list[str] = []
+
+    def __init__(self, **data: object) -> None:
+        if any(
+            data.get(f"{field}_{vendor}") is not None
+            for field in ("password_hash", "permission")
+            for vendor in ("arista", "cisco", "juniper")
+        ):
+            get_logger().warning(
+                "Vendor-specific user password_hash_* and permission_* fields are deprecated "
+                "and will be removed in a future version. Use driver-keyed password_hashes and permissions instead."
+            )
+        super().__init__(**data)
+
+    @field_validator("password_hashes", "permissions")
+    @classmethod
+    def validate_drivers(cls, values: dict[str, str]) -> dict[str, str]:
+        for driver in values:
+            try:
+                get_network_driver(driver)
+            except ModuleImportError as exc:
+                raise ValueError(f"Unknown NAPALM driver: {driver!r}") from exc
+        return values
+
+    @model_validator(mode="after")
+    def translate_legacy_fields(self) -> Self:
+        for field, mapping_field, values in (
+            ("password_hash", "password_hashes", self.password_hashes),
+            ("permission", "permissions", self.permissions),
+        ):
+            for vendor, driver in (("arista", "eos"), ("cisco", "ios"), ("juniper", "junos")):
+                legacy_field = f"{field}_{vendor}"
+                legacy_value = getattr(self, legacy_field)
+                if legacy_value is not None:
+                    if driver in values and values[driver] != legacy_value:
+                        raise ValueError(f"{legacy_field} conflicts with {mapping_field}.{driver}")
+                    values[driver] = legacy_value
+                elif driver in values:
+                    setattr(self, legacy_field, values[driver])
+        return self
 
 
 class f_igmp_snooping(BaseModel):

@@ -913,6 +913,8 @@ Contains base system settings like:
   * username: Username string
   * ssh_key: SSH public key string. Optional
   * uid: UserID number. Optional
+  * password_hashes: Dictionary of installed NAPALM driver names to hashed password strings. Optional
+  * permissions: Dictionary of installed NAPALM driver names to user access level strings. Optional
   * password_hash_arista: Hashed password string for Arista devices. Optional
   * password_hash_cisco: Hashed password string for Cisco devices. Optional
   * password_hash_juniper: Hashed password string for Juniper devices. Optional
@@ -920,6 +922,31 @@ Contains base system settings like:
   * permission_cisco: String to specify user access level for Cisco, ex "privilege 15". Optional
   * permission_juniper: String to specify user access level for Juniper, ex "superuser". Optional
   * groups: A list of device groups that this user should be provisioned on
+
+  Prefer the driver-keyed dictionaries, for example:
+
+  .. code-block:: yaml
+
+     users:
+       - username: admin
+         password_hashes:
+           eos: "<hashed password>"
+           ios: "<hashed password>"
+           nxos: "<hashed password>"
+         permissions:
+           eos: "privilege 15 role network-admin"
+           ios: "privilege 15"
+           nxos: "network-admin"
+
+  The vendor-specific ``password_hash_*`` and ``permission_*`` fields are
+  deprecated and log a warning when supplied with a non-null value. Both formats
+  remain available in validated settings for template compatibility, using the
+  mappings ``arista`` to ``eos``, ``cisco`` to ``ios``, and ``juniper`` to ``junos``.
+  Other driver keys are preserved independently; in particular, legacy Cisco
+  values do not apply to ``nxos``, ``nxos_ssh``, or ``iosxr``.
+  Supplying conflicting values for a legacy field and its corresponding driver
+  key is a validation error. Driver keys are validated using NAPALM's
+  ``get_network_driver``; unknown or unavailable drivers are rejected.
 
 - internal_vlans:
 

@@ -28,7 +28,7 @@ from cnaas_nms.db.settings import (
     rebuild_settings_cache,
     verify_dir_structure,
 )
-from cnaas_nms.db.settings_fields import f_access_list, f_group, f_groups
+from cnaas_nms.db.settings_fields import f_access_list, f_group, f_groups, f_user
 from cnaas_nms.tools.yaml import yaml_safe_load
 
 
@@ -1299,6 +1299,71 @@ class SettingsTests(unittest.TestCase):
             settings = {"interfaces": [{"name": name, "ifclass": "custom"}]}
             with self.subTest(name=name), self.assertRaises(ValidationError):
                 f_root(**settings)  # pyright: ignore[reportArgumentType]
+
+
+class TestUserSettings:
+    @pytest.mark.parametrize("vendor,driver", [("arista", "eos"), ("cisco", "ios"), ("juniper", "junos")])
+    @pytest.mark.parametrize("field,mapping", [("password_hash", "password_hashes"), ("permission", "permissions")])
+    @pytest.mark.parametrize("legacy_input", [True, False])
+    def test_user_fields_translate_both_ways(self, caplog, vendor, driver, field, mapping, legacy_input):
+        legacy_field = f"{field}_{vendor}"
+        value = "example-value"
+        data = {legacy_field: value} if legacy_input else {mapping: {driver: value}}
+
+        user = f_user(username="admin", **data)
+
+        assert ("deprecated" in caplog.text) == legacy_input
+        assert value not in caplog.text
+        dumped = user.model_dump()
+        assert dumped[legacy_field] == value
+        assert dumped[mapping] == {driver: value}
+        assert f_user.model_validate(dumped).model_dump() == dumped
+
+    @pytest.mark.parametrize("vendor,driver", [("arista", "eos"), ("cisco", "ios"), ("juniper", "junos")])
+    @pytest.mark.parametrize("field,mapping", [("password_hash", "password_hashes"), ("permission", "permissions")])
+    def test_conflicting_user_fields_are_rejected(self, vendor, driver, field, mapping):
+        legacy_field = f"{field}_{vendor}"
+        with pytest.raises(ValidationError, match=rf"{legacy_field} conflicts with {mapping}\.{driver}"):
+            f_user(username="admin", **{legacy_field: "legacy", mapping: {driver: "new"}})
+
+    @pytest.mark.parametrize(
+        "mapping,legacy_field", [("password_hashes", "password_hash_cisco"), ("permissions", "permission_cisco")]
+    )
+    def test_cisco_drivers_remain_independent(self, mapping, legacy_field):
+        values = {driver: driver for driver in ("ios", "nxos", "nxos_ssh", "iosxr")}
+        settings = {"users": [{"username": "admin", mapping: values}]}
+        user = check_settings_syntax(settings, {})["users"][0]
+
+        assert user[mapping] == values
+        assert user[legacy_field] == "ios"
+
+        values.pop("ios")
+        user = f_user(username="admin", **{legacy_field: "legacy", mapping: values}).model_dump()
+        assert user[mapping] == {**values, "ios": "legacy"}
+        assert values == {driver: driver for driver in ("nxos", "nxos_ssh", "iosxr")}
+
+        user = f_user(username="admin", **{mapping: values}).model_dump()
+        assert user[legacy_field] is None
+
+    @pytest.mark.parametrize("mapping", ["password_hashes", "permissions"])
+    @pytest.mark.parametrize("driver", ["not_a_napalm_driver", ""])
+    def test_unknown_user_drivers_are_rejected(self, mapping, driver):
+        with pytest.raises(ValidationError, match="Unknown NAPALM driver"):
+            f_user(username="admin", **{mapping: {driver: "value"}})
+        with pytest.raises(SettingsSyntaxError, match="Unknown NAPALM driver"):
+            check_settings_syntax({"users": [{"username": "admin", mapping: {driver: "value"}}]}, {})
+
+    @pytest.mark.parametrize("mapping", ["password_hashes", "permissions"])
+    @pytest.mark.parametrize("value", [None, "not-a-dictionary", {"ios": None}, {"ios": 15}])
+    def test_invalid_user_mappings_are_rejected(self, mapping, value):
+        with pytest.raises(ValidationError):
+            f_user(username="admin", **{mapping: value})
+
+    def test_null_legacy_fields_do_not_warn(self, caplog):
+        user = f_user(username="admin", permission_cisco=None, password_hash_cisco=None)
+        assert user.permissions == {}
+        assert user.password_hashes == {}
+        assert "deprecated" not in caplog.text
 
 
 if __name__ == "__main__":

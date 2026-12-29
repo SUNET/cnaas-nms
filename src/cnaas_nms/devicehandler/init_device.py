@@ -1026,6 +1026,10 @@ def init_device_step2(
         logger.info(f"Device {hostname} entered state {dev.state.name}")
         dev.synchronized = False
         add_sync_event(hostname, "device_init", scheduled_by, job_id)
+        # Reset cpu_arch incase it was previously set incorrectly
+        # This could happen if arista_models_32bit or arista_models_arm
+        # is set under access/base_system.yml or dist/base_system.yml in the settings repository
+        dev.cpu_arch = None
         set_facts(dev, facts)
         management_ip = dev.management_ip
         dev.dhcp_ip = None

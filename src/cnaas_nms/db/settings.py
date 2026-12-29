@@ -741,7 +741,7 @@ def read_settings(
     return merge_dict_origin(merged_settings, settings_from_file, merged_settings_origin, origin)
 
 
-def filter_yamldata(data: Union[List, dict], groups: List[str], hostname: str) -> dict:
+def filter_yamldata(data: list | dict, groups: list[str], hostname: str) -> dict:
     logger = get_logger()
     filtered_yaml_data = recursive_filter_yamldata(data, groups, hostname)
     if not isinstance(filtered_yaml_data, dict):
@@ -751,8 +751,8 @@ def filter_yamldata(data: Union[List, dict], groups: List[str], hostname: str) -
 
 
 def recursive_filter_yamldata_dictionary(
-    data: dict, groups: List[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
-) -> Union[List, dict, None]:
+    data: dict, groups: list[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
+) -> list | dict | None:
     ret_d = {}
     group_match = False
     hostname_match = False
@@ -794,8 +794,8 @@ def recursive_filter_yamldata_dictionary(
 
 
 def recursive_filter_yamldata_list(
-    data: List, groups: List[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
-) -> Union[List, dict, None]:
+    data: list, groups: list[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
+) -> list | dict | None:
     ret_l = []
     for index, item in enumerate(data):
         f_item = recursive_filter_yamldata(item, groups, hostname, recdepth - 1, path + (str(index),))
@@ -805,8 +805,8 @@ def recursive_filter_yamldata_list(
 
 
 def recursive_filter_yamldata(
-    data: Union[List, dict], groups: List[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
-) -> Union[List, dict, None]:
+    data: list | dict, groups: list[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
+) -> list | dict | None:
     """Filter data and remove dictionary items if they have a key that specifies
     a list of groups, but none of those groups are included in the groups argument.
     Should only be called with yaml_safe_load:ed data.

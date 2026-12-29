@@ -134,6 +134,34 @@ def test_each_configured_family_requires_the_device_address():
         settings_module.validate_individual_vxlans("d3", settings)
 
 
+@pytest.mark.parametrize("hostname", ["dist1.123.example.org", "Dist1.example.org."])
+def test_individual_addresses_preserve_inventory_hostname(hostname):
+    assert Device.valid_hostname(hostname)
+    settings = check_settings_syntax(
+        {
+            "vxlans": {
+                "test": vxlan(
+                    vrf="TENANT",
+                    device_ipv4={hostname: "192.0.2.2/24"},
+                    device_ipv6={hostname: "2001:db8::2/64"},
+                )
+            }
+        },
+        {},
+    )
+    assert list(settings["vxlans"]["test"]["device_ipv4"]) == [hostname]
+    assert list(settings["vxlans"]["test"]["device_ipv6"]) == [hostname]
+    settings_module.validate_individual_vxlans(hostname, settings)
+
+
+@pytest.mark.parametrize("family,address", [("device_ipv4", "192.0.2.2/24"), ("device_ipv6", "2001:db8::2/64")])
+@pytest.mark.parametrize("hostname", ["-dist", "dist-", "dist..example", "dist.example..", "a" * 64])
+def test_individual_addresses_reject_invalid_inventory_hostnames(family, address, hostname):
+    assert not Device.valid_hostname(hostname)
+    with pytest.raises(ValidationError, match="Invalid device hostname"):
+        parsed(vrf="TENANT", **{family: {hostname: address}})
+
+
 @pytest.mark.parametrize(
     ("device_type", "managed_address", "should_fail"),
     [(DeviceType.DIST, True, False), (DeviceType.DIST, False, True), (DeviceType.ACCESS, False, False)],

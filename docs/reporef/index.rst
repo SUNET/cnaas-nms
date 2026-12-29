@@ -706,7 +706,7 @@ name is the dictionary key and dictionaly values are:
   * dhcp_relays: DHCP relay address. Optional.
   * mtu: Define custom MTU. Optional.
   * mode: ``l2``, ``l3_anycast``, or ``l3_individual``. Optional: inferred from the address fields when omitted.
-  * device_ipv4, device_ipv6: In ``l3_individual`` mode, mappings from distribution-switch hostnames to individual IP addresses with prefix lengths. Specify at least one address family.
+  * device_ipv4, device_ipv6: In ``l3_individual`` mode, mappings from distribution-switch hostnames to individual IP addresses with prefix lengths. Keys must match the inventory hostname exactly, including case and any trailing dot. Specify at least one address family.
   * vxlan_host_route: For ``l3_individual``, set to false to disable host route advertisement. Default true.
   * acl_ipv4_in: Access control list to apply for ingress IPv4 traffic to routed interface. Optional.
   * acl_ipv4_out: Access control list to apply for egress IPv4 traffic from routed interface. Optional.

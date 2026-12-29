@@ -19,7 +19,7 @@ from pydantic_core import InitErrorDetails
 from cnaas_nms.db.settings_fields.base_system import f_dhcp_relay
 from cnaas_nms.db.settings_fields.shared import (
     ConfigText,
-    HostName,
+    DeviceHostname,
     Mtu,
     NetName,
     ValidatedIPv4InterfaceString,
@@ -126,8 +126,8 @@ class f_vxlan_l3_anycast(f_vxlan_l3):
 
 class f_vxlan_l3_individual(f_vxlan_l3):
     mode: Literal["l3_individual"]
-    device_ipv4: dict[HostName, ValidatedIPv4InterfaceString] | None = None
-    device_ipv6: dict[HostName, ValidatedIPv6InterfaceString] | None = None
+    device_ipv4: dict[DeviceHostname, ValidatedIPv4InterfaceString] | None = None
+    device_ipv6: dict[DeviceHostname, ValidatedIPv6InterfaceString] | None = None
 
     @model_validator(mode="after")
     def validate_individual_addresses(self) -> Self:

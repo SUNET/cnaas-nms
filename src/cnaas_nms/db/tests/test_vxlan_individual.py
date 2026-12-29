@@ -33,9 +33,27 @@ def test_mode_specific_fields():
     assert "ipv4_gw" not in l2
     assert "dhcp_relays" not in l2
     assert "igmp_snooping" not in anycast
-    assert "vxlan_host_route" not in anycast
     assert "igmp_snooping" not in individual
     assert individual["vxlan_host_route"] is True
+
+
+def test_mode_less_host_route_false_is_preserved():
+    assert parsed(vrf="TENANT", ipv4_gw="192.0.2.1/24", vxlan_host_route=False)["vxlan_host_route"] is False
+    assert parsed(vxlan_host_route=False)["vxlan_host_route"] is False
+
+
+def test_legacy_l3_igmp_error_location_includes_igmp_snooping():
+    settings = {
+        "vxlans": {
+            "test": vxlan(
+                vrf="TENANT",
+                ipv4_gw="192.0.2.1/24",
+                igmp_snooping={"querier": {"version": 4}},
+            )
+        }
+    }
+    with pytest.raises(SettingsSyntaxError, match=r"vxlans->test->igmp_snooping->querier->version"):
+        check_settings_syntax(settings, {})
 
 
 @pytest.mark.parametrize(
@@ -44,7 +62,6 @@ def test_mode_specific_fields():
         {"mode": "l2", "ipv4_gw": "192.0.2.1/24", "vrf": "TENANT"},
         {"mode": "l3_anycast", "ipv4_gw": "192.0.2.1/24", "vrf": "TENANT", "device_ipv4": {}},
         {"mode": "l3_anycast", "ipv4_gw": "192.0.2.1/24", "vrf": "TENANT", "igmp_snooping": {}},
-        {"mode": "l3_anycast", "ipv4_gw": "192.0.2.1/24", "vrf": "TENANT", "vxlan_host_route": False},
         {"mode": "l2", "unexpected_field": True},
         {"mode": "l3_individual", "vrf": "TENANT"},
         {"vrf": "TENANT", "device_ipv4": {}, "device_ipv6": {"d1": "2001:db8::2/64"}},
@@ -93,6 +110,11 @@ def test_read_vxlans_file_before_validation(tmp_path):
 def test_filter_preserves_device_address_mapping():
     data = {"vxlans": {"test": vxlan(groups=["dist"], device_ipv4={"devices": "192.0.2.2/24"})}}
     assert filter_yamldata(data, ["dist"], "d1")["vxlans"]["test"]["device_ipv4"] == {"devices": "192.0.2.2/24"}
+
+
+def test_filter_does_not_preserve_vxlan_name_as_address_mapping():
+    data = {"vxlans": {"device_ipv4": vxlan(groups=["dist"])}}
+    assert "device_ipv4" not in filter_yamldata(data, ["dist-b"], "d1").get("vxlans", {})
 
 
 def test_each_configured_family_requires_the_device_address():

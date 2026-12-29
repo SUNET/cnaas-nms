@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Interface, IPv6Address, IPv6Interface
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, cast
 
 from annotated_types import Ge, Le
 from pydantic import (
@@ -9,10 +9,12 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializeAsAny,
+    ValidationError,
     ValidationInfo,
     field_validator,
     model_validator,
 )
+from pydantic_core import InitErrorDetails
 
 from cnaas_nms.db.settings_fields.base_system import f_dhcp_relay
 from cnaas_nms.db.settings_fields.shared import (
@@ -71,6 +73,7 @@ class f_vxlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     description: ConfigText | None = None
+    vxlan_host_route: bool = True
     vni: VxlanNetworkIdentifier
     vlan_id: VlanId
     vlan_name: NetName
@@ -123,7 +126,6 @@ class f_vxlan_l3_anycast(f_vxlan_l3):
 
 class f_vxlan_l3_individual(f_vxlan_l3):
     mode: Literal["l3_individual"]
-    vxlan_host_route: bool = True
     device_ipv4: dict[HostName, ValidatedIPv4InterfaceString] | None = None
     device_ipv6: dict[HostName, ValidatedIPv6InterfaceString] | None = None
 
@@ -188,7 +190,14 @@ def _validate_legacy_l2_fields(value: dict[str, Any]) -> None:
 def _validate_legacy_l3_fields(value: dict[str, Any]) -> None:
     if value.get("igmp_snooping") is None:
         return
-    igmp = f_vxlan_igmp_snooping.model_validate(value["igmp_snooping"])
+    try:
+        igmp = f_vxlan_igmp_snooping.model_validate(value["igmp_snooping"])
+    except ValidationError as exc:
+        errors = cast(
+            list[InitErrorDetails],
+            [{**error, "loc": ("igmp_snooping", *error["loc"])} for error in exc.errors(include_url=False)],
+        )
+        raise ValidationError.from_exception_data("VXLAN", errors) from exc
     if igmp.enabled and igmp.querier and igmp.querier.enabled:
         get_logger().warning(
             f"VXLAN '{value.get('vlan_name')}': IGMP snooping querier is a L2 feature, will have no effect in L3 mode."

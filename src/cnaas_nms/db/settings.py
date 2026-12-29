@@ -751,7 +751,7 @@ def filter_yamldata(data: Union[List, dict], groups: List[str], hostname: str) -
 
 
 def recursive_filter_yamldata_dictionary(
-    data: dict, groups: List[str], hostname: str, recdepth=100
+    data: dict, groups: List[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
 ) -> Union[List, dict, None]:
     ret_d = {}
     group_match = False
@@ -781,10 +781,10 @@ def recursive_filter_yamldata_dictionary(
             ret_d[key] = value
             if hostname in value:
                 hostname_match = True
-        elif key in ("device_ipv4", "device_ipv6"):
+        elif len(path) == 2 and path[0] == "vxlans" and key in ("device_ipv4", "device_ipv6"):
             ret_d[key] = value
         else:
-            ret_v = recursive_filter_yamldata(value, groups, hostname, recdepth - 1)
+            ret_v = recursive_filter_yamldata(value, groups, hostname, recdepth - 1, path + (str(key),))
             if ret_v:
                 ret_d[key] = ret_v
     if (do_filter_group or do_filter_hostname) and not group_match and not hostname_match:
@@ -794,18 +794,18 @@ def recursive_filter_yamldata_dictionary(
 
 
 def recursive_filter_yamldata_list(
-    data: List, groups: List[str], hostname: str, recdepth=100
+    data: List, groups: List[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
 ) -> Union[List, dict, None]:
     ret_l = []
-    for item in data:
-        f_item = recursive_filter_yamldata(item, groups, hostname, recdepth - 1)
+    for index, item in enumerate(data):
+        f_item = recursive_filter_yamldata(item, groups, hostname, recdepth - 1, path + (str(index),))
         if f_item:
             ret_l.append(f_item)
     return ret_l
 
 
 def recursive_filter_yamldata(
-    data: Union[List, dict], groups: List[str], hostname: str, recdepth=100
+    data: Union[List, dict], groups: List[str], hostname: str, recdepth=100, path: tuple[str, ...] = ()
 ) -> Union[List, dict, None]:
     """Filter data and remove dictionary items if they have a key that specifies
     a list of groups, but none of those groups are included in the groups argument.
@@ -823,9 +823,9 @@ def recursive_filter_yamldata(
     if recdepth < 1:
         return data
     elif isinstance(data, list):
-        return recursive_filter_yamldata_list(data, groups, hostname, recdepth)
+        return recursive_filter_yamldata_list(data, groups, hostname, recdepth, path)
     elif isinstance(data, dict):
-        return recursive_filter_yamldata_dictionary(data, groups, hostname, recdepth)
+        return recursive_filter_yamldata_dictionary(data, groups, hostname, recdepth, path)
     else:
         return data
 

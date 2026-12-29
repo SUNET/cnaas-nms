@@ -934,10 +934,9 @@ Contains base system settings like:
            ios: "<hashed password>"
            nxos: "<hashed password>"
          permissions:
-           eos: "admin"
-           ios: "admin"
-           nxos: "admin"
-           iosxr: "admin"
+           eos: "privilege 15 role network-admin"
+           ios: "privilege 15"
+           nxos: "network-admin"
 
   The vendor-specific ``password_hash_*`` and ``permission_*`` fields are
   deprecated and log a warning when supplied with a non-null value. Both formats

@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 from nornir.core.exceptions import NornirSubTaskError
 from nornir_jinja2.plugins.tasks import template_file
 from nornir_napalm.plugins.tasks import napalm_cli, napalm_configure, napalm_get
+from sqlalchemy import select
 
 from cnaas_nms.app_settings import app_settings
 from cnaas_nms.db.device import Device, DeviceState, DeviceType
@@ -44,21 +45,29 @@ def get_interface_states(hostname) -> dict:
 def pre_bounce_check(hostname: str, interfaces: List[str]):
     # Check1: Database state
     with sqla_session() as session:  # type: ignore
-        dev: Optional[Device] = session.query(Device).filter(Device.hostname == hostname).one_or_none()
+        dev = session.execute(select(Device).where(Device.hostname == hostname)).scalar_one_or_none()
         if not dev:
             raise ValueError(f"Hostname {hostname} not found in database")
         if dev.device_type != DeviceType.ACCESS or dev.state != DeviceState.MANAGED:
             raise ValueError(f"Hostname {hostname} is not of type ACCESS or not in state MANAGED")
-        db_intfs: List = (
-            session.query(Interface)
-            .filter(Interface.device == dev)
-            .filter(Interface.configtype == InterfaceConfigType.ACCESS_UPLINK)
+        protected_interfaces = (
+            session.execute(
+                select(Interface).where(
+                    Interface.device == dev,
+                    Interface.name.in_(interfaces),
+                    Interface.configtype.in_([InterfaceConfigType.ACCESS_UPLINK, InterfaceConfigType.MLAG_PEER]),
+                )
+            )
+            .scalars()
             .all()
         )
-        uplink_intf_names = [x.name for x in db_intfs]
-        for interface in interfaces:
-            if interface in uplink_intf_names:
-                raise ValueError("Can't bounce UPLINK port {} for device {}".format(interface, hostname))
+        if protected_interfaces:
+            raise ValueError(
+                "Can't bounce protected port(s) {} for device {}".format(
+                    ", ".join(intf.name for intf in protected_interfaces), hostname
+                )
+            )
+
     # Check2: Current interface state on device
     intf_states = get_interface_states(hostname)
     for interface in interfaces:

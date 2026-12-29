@@ -4,7 +4,11 @@ from nornir.core.inventory import Defaults, Groups, Host, Hosts, Inventory
 from nornir.core.task import Result
 from nornir.plugins.runners import SerialRunner
 
+import cnaas_nms.devicehandler.interface_state as interface_state
 from cnaas_nms.app_settings import app_settings
+from cnaas_nms.db.device import Device, DeviceState, DeviceType
+from cnaas_nms.db.interface import Interface, InterfaceConfigType
+from cnaas_nms.db.session import sqla_session
 from cnaas_nms.devicehandler.interface_state import bounce_interfaces, bounce_task, junos_bounce_task
 
 # The two halves a bounce pushes, named here rather than imported so that
@@ -55,6 +59,50 @@ def make_nornir():
     host = Host(name="sw1", platform="eos", data={"managed": True})
     inventory = Inventory(hosts=Hosts({"sw1": host}), groups=Groups(), defaults=Defaults())
     return Nornir(inventory=inventory, runner=SerialRunner())
+
+
+@pytest.fixture
+def seed_protected_interface(postgresql):
+    hostname = "pre-bounce-test"
+
+    def remove_device():
+        with sqla_session() as session:
+            dev = session.query(Device).filter(Device.hostname == hostname).one_or_none()
+            if dev is not None:
+                session.delete(dev)
+
+    remove_device()
+
+    def seed(name, configtype):
+        with sqla_session() as session:
+            dev = session.query(Device).filter(Device.hostname == hostname).one_or_none()
+            if dev is None:
+                dev = Device(hostname=hostname, state=DeviceState.MANAGED, device_type=DeviceType.ACCESS)
+                session.add(dev)
+                session.flush()
+
+            interface = Interface(device=dev, name=name, configtype=configtype)
+            session.add(interface)
+
+    yield seed
+
+    remove_device()
+
+
+def test_pre_bounce_refuses_an_access_uplink(monkeypatch, seed_protected_interface):
+    seed_protected_interface("Ethernet1", InterfaceConfigType.ACCESS_UPLINK)
+    monkeypatch.setattr(interface_state, "get_interface_states", lambda hostname: {"Ethernet1": {"is_enabled": True}})
+
+    with pytest.raises(ValueError, match=r"Can't bounce protected port\(s\) Ethernet1 for device pre-bounce-test"):
+        interface_state.pre_bounce_check("pre-bounce-test", ["Ethernet1"])
+
+
+def test_pre_bounce_refuses_an_mlag_peer(monkeypatch, seed_protected_interface):
+    seed_protected_interface("Ethernet2", InterfaceConfigType.MLAG_PEER)
+    monkeypatch.setattr(interface_state, "get_interface_states", lambda hostname: {"Ethernet2": {"is_enabled": True}})
+
+    with pytest.raises(ValueError, match=r"Can't bounce protected port\(s\) Ethernet2 for device pre-bounce-test"):
+        interface_state.pre_bounce_check("pre-bounce-test", ["Ethernet2"])
 
 
 @pytest.fixture

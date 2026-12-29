@@ -705,12 +705,14 @@ name is the dictionary key and dictionaly values are:
   * ipv6_gw: IPv6 address, ex: fe80::1. Optional.
   * dhcp_relays: DHCP relay address. Optional.
   * mtu: Define custom MTU. Optional.
-  * vxlan_host_route: Set to false to disable host route advertisement, forcing the VXLAN to act as a L2 VLAN. Useful for BGP peering where source MAC addresses must remain intact. Default true.
+  * mode: ``l2``, ``l3_anycast``, or ``l3_individual``. Optional: inferred from the address fields when omitted.
+  * device_ipv4, device_ipv6: In ``l3_individual`` mode, mappings from distribution-switch hostnames to individual IP addresses with prefix lengths. Specify at least one address family.
+  * vxlan_host_route: For ``l3_individual``, set to false to disable host route advertisement. Default true.
   * acl_ipv4_in: Access control list to apply for ingress IPv4 traffic to routed interface. Optional.
   * acl_ipv4_out: Access control list to apply for egress IPv4 traffic from routed interface. Optional.
   * acl_ipv6_in: Access control list to apply for ingress IPv6 traffic to routed interface. Optional.
   * acl_ipv6_out: Access control list to apply for egress IPv6 traffic from routed interface. Optional.
-  * igmp_snooping: IGMP snooping settings for the VXLAN. Optional.
+  * igmp_snooping: IGMP snooping settings for an L2 VXLAN. Optional.
 
     * enabled: Set to false to disable IGMP snooping for the VXLAN. Defaults to true.
     * querier: IGMP snooping querier settings for the VXLAN. Optional.
@@ -725,6 +727,59 @@ name is the dictionary key and dictionaly values are:
   * devices: List of device names where this VXLAN/VLAN should be provisioned. Optional.
 
 - vlan_groups: Dictionary of {<name>, <list of VLAN IDs or VLAN ranges>}:
+
+Individual VXLAN addresses
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Individual mode supports a shared gateway and individual switch addresses, or
+individual addresses without a gateway for a BGP linknet. Configure IPv4 and
+IPv6 independently. If a family has a gateway, its individual addresses must
+use the same subnet and prefix. Each configured address family must include
+every distribution switch receiving the VXLAN. Settings refresh checks managed
+distribution switches, including those receiving a VXLAN from downstream access
+devices; non-managed switches are not checked.
+
+.. code-block:: yaml
+
+  vxlans:
+    bgp_linknet:
+      mode: l3_individual
+      vni: 10100
+      vlan_id: 100
+      vlan_name: BGP_LINKNET
+      vrf: TENANT
+      vxlan_host_route: false
+      device_ipv4:
+        dist1: 192.0.2.5/24
+        dist2: 192.0.2.6/24
+      groups: [ALL_DEVICES]
+
+    clients:
+      vni: 10200
+      vlan_id: 200
+      vlan_name: CLIENTS
+      vrf: TENANT
+      ipv4_gw: 198.51.100.1/24
+      ipv6_gw: 2001:db8:200::1/64
+      device_ipv4:
+        dist1: 198.51.100.2/24
+        dist2: 198.51.100.3/24
+      device_ipv6:
+        dist1: 2001:db8:200::2/64
+        dist2: 2001:db8:200::3/64
+      groups: [ALL_DEVICES]
+
+The second example infers ``l3_individual`` from its device addresses.
+Explicit modes reject fields that do not belong to that mode. Older settings
+without a mode can still be inferred; fields not used by the inferred mode are
+ignored with a warning.
+Addresses are configured explicitly and are not automatically allocated.
+Refresh settings after membership or topology changes so the existing settings
+cache is rebuilt and address completeness is checked.
+
+The settings API and device template variables contain the configured address
+maps. Production templates must render the individual addresses and any shared
+gateway appropriately.
 
 .. note::
   Changing the name of a VLAN group will impact all access-interfaces that point to that group-name resulting in loss of configuration.

@@ -10,7 +10,7 @@ from enum import Enum
 from ipaddress import ip_interface
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple, Union, overload
+from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple, overload
 
 import jmespath
 from absl import logging as absl_logging

@@ -382,9 +382,11 @@ def get_pydantic_error_value(data: dict, loc: tuple):
     """Get the actual value that caused the error in pydantic"""
     try:
         obj = data
-        for item in loc:
+        for index, item in enumerate(loc):
             if type(obj) is str:
                 return obj
+            if index >= 2 and loc[index - 2] == "vxlans" and item in ("l2", "l3_anycast", "l3_individual"):
+                continue
             obj = obj[item]
     except KeyError:
         return None
@@ -400,12 +402,15 @@ def get_pydantic_field_descr(schema: dict, loc: tuple) -> Optional[str]:
         """The node, the definition it refers to and the members of its union, outermost first"""
         if "$ref" in node:
             return [node, *alternatives(schema["$defs"][node["$ref"].removeprefix("#/$defs/")])]
-        if "anyOf" in node:
-            return [node, *(alt for member in node["anyOf"] for alt in alternatives(member))]
+        for union in ("anyOf", "oneOf"):
+            if union in node:
+                return [node, *(alt for member in node[union] for alt in alternatives(member))]
         return [node]
 
     nodes = [schema]
-    for loc_part in loc:
+    for index, loc_part in enumerate(loc):
+        if index >= 2 and loc[index - 2] == "vxlans" and loc_part in ("l2", "l3_anycast", "l3_individual"):
+            continue
         children = []
         for node in (alt for n in nodes for alt in alternatives(n)):
             if isinstance(loc_part, int) and "items" in node:
@@ -526,6 +531,8 @@ def check_settings_collisions(unique_vlans: bool = True):
         for dev in managed_devices:
             dev_settings, _ = get_settings(dev, dev.device_type)
             devices_dict[dev.hostname] = dev_settings
+            if dev.device_type == DeviceType.DIST:
+                validate_individual_vxlans(dev.hostname, dev_settings)
 
     logger.info(
         "Memory size of all device settings: {}".format(
@@ -774,6 +781,8 @@ def recursive_filter_yamldata_dictionary(
             ret_d[key] = value
             if hostname in value:
                 hostname_match = True
+        elif key in ("device_ipv4", "device_ipv6"):
+            ret_d[key] = value
         else:
             ret_v = recursive_filter_yamldata(value, groups, hostname, recdepth - 1)
             if ret_v:
@@ -1076,6 +1085,16 @@ def get_settings(
             "Some configured settings for {} are undefined in model: {}".format(get_type, set_everything - set_model)
         )
     return verified_settings, settings_origin
+
+
+def validate_individual_vxlans(hostname: str, settings: dict) -> None:
+    for name, vxlan in settings.get("vxlans", {}).items():
+        if vxlan.get("mode") != "l3_individual":
+            continue
+        for key in ("device_ipv4", "device_ipv6"):
+            addresses = vxlan.get(key)
+            if addresses is not None and hostname not in addresses:
+                raise SettingsSyntaxError(f"VXLAN '{name}': missing {key} address for {hostname}")
 
 
 @redis_lru_cache

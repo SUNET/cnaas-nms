@@ -29,9 +29,13 @@ def test_mode_specific_fields():
     anycast = parsed(vrf="TENANT", ipv4_gw="192.0.2.1/24")
     individual = parsed(vrf="TENANT", device_ipv4={"d1": "192.0.2.2/24"})
     assert "igmp_snooping" in l2
-    assert "vrf" not in l2 and "ipv4_gw" not in l2 and "dhcp_relays" not in l2
-    assert "igmp_snooping" not in anycast and "vxlan_host_route" not in anycast
-    assert "igmp_snooping" not in individual and individual["vxlan_host_route"] is True
+    assert "vrf" not in l2
+    assert "ipv4_gw" not in l2
+    assert "dhcp_relays" not in l2
+    assert "igmp_snooping" not in anycast
+    assert "vxlan_host_route" not in anycast
+    assert "igmp_snooping" not in individual
+    assert individual["vxlan_host_route"] is True
 
 
 @pytest.mark.parametrize(
@@ -60,13 +64,15 @@ def test_invalid_vxlan_settings(values):
 
 
 def test_validation_error_retains_field_location():
+    settings = {"vxlans": {"test": vxlan(vlan_id=5000)}}
     with pytest.raises(SettingsSyntaxError, match="vxlans->test->l2->vlan_id"):
-        check_settings_syntax({"vxlans": {"test": vxlan(vlan_id=5000)}}, {})
+        check_settings_syntax(settings, {})
 
 
 def test_legacy_l2_ignores_routed_fields_with_warning(caplog):
     config = parsed(vrf="TENANT", enabled=False)
-    assert "vrf" not in config and "enabled" not in config
+    assert "vrf" not in config
+    assert "enabled" not in config
     assert "ignoring unsupported fields" in caplog.text
 
 
@@ -191,4 +197,5 @@ def test_failed_settings_read_restores_temporary_device_attributes(monkeypatch):
     monkeypatch.setattr(sync_module, "get_settings", fail_settings)
     with pytest.raises(SettingsSyntaxError, match="invalid settings"):
         sync_module.populate_device_vars(None, object(), device, "new", DeviceType.DIST)
-    assert device.hostname == "old" and device.device_type == DeviceType.UNKNOWN
+    assert device.hostname == "old"
+    assert device.device_type == DeviceType.UNKNOWN

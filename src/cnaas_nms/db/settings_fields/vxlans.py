@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+from ipaddress import IPv4Address, IPv4Interface, IPv6Address, IPv6Interface
 from typing import Annotated, Any, Literal, Self
 
 from annotated_types import Ge, Le
@@ -132,89 +134,96 @@ class f_vxlan_l3_individual(f_vxlan_l3):
         if not self.device_ipv4 and not self.device_ipv6:
             raise ValueError("Individual VXLAN requires device addresses")
 
-        for family in ("ipv4", "ipv6"):
-            configured_addresses = getattr(self, f"device_{family}")
-            addresses = configured_addresses or {}
-            gateway = getattr(self, f"{family}_gw")
-            if configured_addresses is not None and not addresses:
-                raise ValueError(f"{family} device addresses cannot be empty")
-            if not addresses:
-                continue
-            subnet = gateway.network if gateway else next(iter(addresses.values())).network
-            seen = set()
-            for hostname, address in addresses.items():
-                if address.network != subnet:
-                    raise ValueError(f"{hostname}: {family} address must use subnet {subnet}")
-                if gateway and address.ip == gateway.ip:
-                    raise ValueError(f"{hostname}: {family} address must differ from the gateway")
-                if family == "ipv4" and any(address.ip == secondary.ip for secondary in self.ipv4_secondaries or []):
-                    raise ValueError(f"{hostname}: {family} address must differ from secondary gateways")
-                if address.ip in seen:
-                    raise ValueError(f"{hostname}: duplicate {family} address {address.ip}")
-                seen.add(address.ip)
+        self._validate_address_family("ipv4", self.device_ipv4, self.ipv4_gw)
+        self._validate_address_family("ipv6", self.device_ipv6, self.ipv6_gw)
         return self
+
+    def _validate_address_family(
+        self,
+        family: Literal["ipv4", "ipv6"],
+        addresses: Mapping[str, IPv4Interface | IPv6Interface] | None,
+        gateway: IPv4Interface | IPv6Interface | None,
+    ) -> None:
+        if addresses is None:
+            return
+        if not addresses:
+            raise ValueError(f"{family} device addresses cannot be empty")
+
+        subnet = gateway.network if gateway else next(iter(addresses.values())).network
+        seen: set[IPv4Address | IPv6Address] = set()
+        for hostname, address in addresses.items():
+            if address.network != subnet:
+                raise ValueError(f"{hostname}: {family} address must use subnet {subnet}")
+            if gateway and address.ip == gateway.ip:
+                raise ValueError(f"{hostname}: {family} address must differ from the gateway")
+            if family == "ipv4" and any(address.ip == secondary.ip for secondary in self.ipv4_secondaries or []):
+                raise ValueError(f"{hostname}: {family} address must differ from secondary gateways")
+            if address.ip in seen:
+                raise ValueError(f"{hostname}: duplicate {family} address {address.ip}")
+            seen.add(address.ip)
+
+
+def _validate_legacy_l2_fields(value: dict[str, Any]) -> None:
+    routed_fields = set(f_vxlan_l3.model_fields) - set(f_vxlan.model_fields)
+    routed_fields.add("vxlan_host_route")
+    if not any(value.get(field) is not None for field in routed_fields):
+        return
+
+    legacy = f_vxlan_l3.model_validate({key: item for key, item in value.items() if key in f_vxlan_l3.model_fields})
+    logger = get_logger()
+    if not legacy.enabled:
+        logger.warning(
+            f"VXLAN '{legacy.vlan_name}': VXLAN is in L2 mode, setting enabled to False will have no effect."
+        )
+    if legacy.acl_ipv4_in or legacy.acl_ipv4_out or legacy.acl_ipv6_in or legacy.acl_ipv6_out:
+        logger.warning(f"VXLAN '{legacy.vlan_name}': ACLs are set but VXLAN is in L2 mode, ACLs will have no effect.")
+    if legacy.dhcp_relays:
+        logger.warning(
+            f"VXLAN '{legacy.vlan_name}': DHCP relays are set but VXLAN is in L2 mode, DHCP relays will have no effect."
+        )
+    if legacy.mtu:
+        logger.warning(f"VXLAN '{legacy.vlan_name}': MTU is set but VXLAN is in L2 mode, MTU will have no effect.")
+
+
+def _validate_legacy_l3_fields(value: dict[str, Any]) -> None:
+    if value.get("igmp_snooping") is None:
+        return
+    igmp = f_vxlan_igmp_snooping.model_validate(value["igmp_snooping"])
+    if igmp.enabled and igmp.querier and igmp.querier.enabled:
+        get_logger().warning(
+            f"VXLAN '{value.get('vlan_name')}': IGMP snooping querier is a L2 feature, will have no effect in L3 mode."
+        )
 
 
 def infer_vxlan_mode(value: Any) -> Any:
     if not isinstance(value, dict):
         return value
     value = value.copy()
-    individual_fields = ("device_ipv4", "device_ipv6")
-    explicit = "mode" in value
-    if not explicit:
-        if any(value.get(key) is not None for key in individual_fields):
-            value["mode"] = "l3_individual"
-        elif value.get("ipv4_gw") or value.get("ipv6_gw"):
-            value["mode"] = "l3_anycast"
-        else:
-            value["mode"] = "l2"
-    if not explicit and value["mode"] == "l2":
-        routed_fields = set(f_vxlan_l3.model_fields) - set(f_vxlan.model_fields)
-        routed_fields.add("vxlan_host_route")
-        present = sorted(field for field in routed_fields if value.get(field) is not None)
-        if present:
-            legacy = f_vxlan_l3.model_validate(
-                {key: item for key, item in value.items() if key in f_vxlan_l3.model_fields}
-            )
-            logger = get_logger()
-            if not legacy.enabled:
-                logger.warning(
-                    f"VXLAN '{legacy.vlan_name}': VXLAN is in L2 mode, setting enabled to False will have no effect."
-                )
-            if legacy.acl_ipv4_in or legacy.acl_ipv4_out or legacy.acl_ipv6_in or legacy.acl_ipv6_out:
-                logger.warning(
-                    f"VXLAN '{legacy.vlan_name}': ACLs are set but VXLAN is in L2 mode, ACLs will have no effect."
-                )
-            if legacy.dhcp_relays:
-                logger.warning(
-                    f"VXLAN '{legacy.vlan_name}': DHCP relays are set but VXLAN is in L2 mode, "
-                    "DHCP relays will have no effect."
-                )
-            if legacy.mtu:
-                logger.warning(
-                    f"VXLAN '{legacy.vlan_name}': MTU is set but VXLAN is in L2 mode, MTU will have no effect."
-                )
-    elif not explicit and value["mode"] in ("l3_anycast", "l3_individual"):
-        if value.get("igmp_snooping") is not None:
-            igmp = f_vxlan_igmp_snooping.model_validate(value["igmp_snooping"])
-            if igmp.enabled and igmp.querier and igmp.querier.enabled:
-                get_logger().warning(
-                    f"VXLAN '{value.get('vlan_name')}': IGMP snooping querier is a L2 feature, "
-                    "will have no effect in L3 mode."
-                )
-    if not explicit:
-        mode_models: dict[str, type[f_vxlan]] = {
-            "l2": f_vxlan_l2,
-            "l3_anycast": f_vxlan_l3_anycast,
-            "l3_individual": f_vxlan_l3_individual,
-        }
-        model = mode_models[value["mode"]]
-        ignored = value.keys() - model.model_fields.keys()
-        if ignored:
-            get_logger().warning(
-                f"VXLAN '{value.get('vlan_name')}': ignoring unsupported fields: {', '.join(sorted(ignored))}"
-            )
-            value = {key: item for key, item in value.items() if key not in ignored}
+    if "mode" in value:
+        return value
+
+    model: type[f_vxlan]
+    if any(value.get(key) is not None for key in ("device_ipv4", "device_ipv6")):
+        value["mode"] = "l3_individual"
+        model = f_vxlan_l3_individual
+    elif value.get("ipv4_gw") or value.get("ipv6_gw"):
+        value["mode"] = "l3_anycast"
+        model = f_vxlan_l3_anycast
+    else:
+        value["mode"] = "l2"
+        model = f_vxlan_l2
+
+    if value["mode"] == "l2":
+        _validate_legacy_l2_fields(value)
+    else:
+        _validate_legacy_l3_fields(value)
+
+    ignored = value.keys() - model.model_fields.keys()
+    if ignored:
+        get_logger().warning(
+            f"VXLAN '{value.get('vlan_name')}': ignoring unsupported fields: {', '.join(sorted(ignored))}"
+        )
+        value = {key: item for key, item in value.items() if key not in ignored}
     return value
 
 

@@ -23,7 +23,7 @@ class f_interface(BaseModel):
     enabled: bool = True
     untagged_vlan: VlanId | None = None
     # tagged vlan list can be list of vlans IDs or ranges of VLAN IDs ("1-10")
-    tagged_vlan_list: list[VlanId | VlanIdRange | str] | None = None
+    tagged_vlan_list: list[VlanId | VlanIdRange] | None = None
     tagged_vlan_groups: list[str] | None = None
     aggregate_id: int | None = None
     tags: list[str] | None = None

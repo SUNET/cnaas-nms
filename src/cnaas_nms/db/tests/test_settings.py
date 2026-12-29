@@ -1300,6 +1300,22 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValidationError):
                 f_root(**settings)  # pyright: ignore[reportArgumentType]
 
+    def test_settings_vlan_id_range(self):
+        vlan_id_range = ["1-10", "20-40", "1", "2"]
+
+        for vlan_range in vlan_id_range:
+            settings = {"interfaces": [{"name": "Ethernet1", "ifclass": "custom", "tagged_vlan_list": [vlan_range]}]}
+            with self.subTest(vlan_range=vlan_range):
+                f_root(**settings)  # pyright: ignore[reportArgumentType]
+
+    def test_settings_vlan_id_range_error(self):
+        invalid_vlan_id_ranges = ["0-10", "4090-5000", "1-", "10,11,12"]
+
+        for vlan_range in invalid_vlan_id_ranges:
+            settings = {"interfaces": [{"name": "Ethernet1", "ifclass": "custom", "tagged_vlan_list": [vlan_range]}]}
+            with self.subTest(vlan_range=vlan_range), self.assertRaises(ValidationError):
+                f_root(**settings)  # pyright: ignore[reportArgumentType]
+
 
 if __name__ == "__main__":
     unittest.main()

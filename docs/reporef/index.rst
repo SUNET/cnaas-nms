@@ -728,8 +728,27 @@ name is the dictionary key and dictionaly values are:
 
 - vlan_groups: Dictionary of {<name>, <list of VLAN IDs or VLAN ranges>}:
 
+Setting VXLAN modes with yq
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Use `mikefarah/yq <https://github.com/mikefarah/yq>`_ v4 to set explicit
+modes. A non-null ``device_ipv4`` or ``device_ipv6`` sets ``l3_individual``.
+Otherwise, an IPv4 or IPv6 gateway sets ``l3_anycast``; missing, null, or
+empty gateways set ``l2``. First preview the result:
+
+.. code-block:: shell
+
+  yq '(.vxlans[].mode) = "l2" |
+      (.vxlans[] | select((.ipv4_gw // "") != "" or (.ipv6_gw // "") != "") | .mode) = "l3_anycast" |
+      (.vxlans[] | select(.device_ipv4 != null or .device_ipv6 != null) | .mode) = "l3_individual"' global/vxlans.yml
+
+Add ``-i`` after ``yq`` to update the file in place after reviewing the output.
+The command overwrites existing modes and does not remove fields incompatible
+with the resulting mode or validate address mappings; empty mappings are
+invalid. Review and adjust the settings before validating them.
+
 Individual VXLAN addresses
-^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Individual mode supports a shared gateway and individual switch addresses, or
 individual addresses without a gateway for a BGP linknet. Configure IPv4 and

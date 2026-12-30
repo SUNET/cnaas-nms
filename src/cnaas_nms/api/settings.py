@@ -132,9 +132,8 @@ class SettingsModelFilenameApi(Resource):
             return empty_result(status="error", data=f"Filename: '{filename}' does not map to any model."), 400
 
         # Find out if there are any keys not meant to go in this file.
-        filtered_keys = set(f_model.model_construct(**json_data).model_dump(exclude_unset=True).keys())
         json_data_keys = set(json_data.keys())
-        not_valid_keys = json_data_keys - filtered_keys
+        not_valid_keys = json_data_keys - f_model.model_fields.keys()
         if not_valid_keys:
             return empty_result(
                 status="error",

@@ -733,7 +733,7 @@ def read_settings(
             ", ".join(sorted(f_model.model_fields.keys())),
         )
     # Filter dict
-    settings_from_file: dict = f_model.model_construct(**yamldata).model_dump(exclude_unset=True)
+    settings_from_file = {key: value for key, value in yamldata.items() if key in f_model.model_fields}
     if groups or hostname:
         syntax_dict, syntax_dict_origin = merge_dict_origin({}, settings_from_file, {}, origin)
         check_settings_syntax(syntax_dict, syntax_dict_origin)

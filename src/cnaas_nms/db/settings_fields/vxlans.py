@@ -236,8 +236,19 @@ def infer_vxlan_mode(value: Any) -> Any:
     return value
 
 
+def add_vxlan_mode_completion(schema: dict[str, Any]) -> None:
+    # Offer every mode even when other fields narrow the matching union branch in an editor.
+    schema.setdefault("properties", {})["mode"] = {
+        "type": "string",
+        "enum": list(schema["discriminator"]["mapping"]),
+    }
+
+
 type VXLAN = Annotated[
-    Annotated[f_vxlan_l2 | f_vxlan_l3_anycast | f_vxlan_l3_individual, Field(discriminator="mode")],
+    Annotated[
+        f_vxlan_l2 | f_vxlan_l3_anycast | f_vxlan_l3_individual,
+        Field(discriminator="mode", json_schema_extra=add_vxlan_mode_completion),
+    ],
     BeforeValidator(infer_vxlan_mode),
 ]
 

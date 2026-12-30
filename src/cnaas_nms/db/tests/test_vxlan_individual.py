@@ -24,6 +24,21 @@ def test_mode_inference_for_legacy_vxlans():
     assert parsed(vrf="TENANT", ipv6_gw="2001:db8::1/64")["mode"] == "l3_anycast"
 
 
+@pytest.mark.parametrize("model", [f_vxlans, settings_module.f_root])
+def test_vxlan_schema_offers_all_modes_and_retains_discriminated_branches(model):
+    schema = model.model_json_schema()
+    vxlan_schema = schema["$defs"]["VXLAN"]
+    modes = {"l2", "l3_anycast", "l3_individual"}
+    assert set(vxlan_schema["properties"]["mode"]["enum"]) == modes
+    mapping = vxlan_schema["discriminator"]["mapping"]
+    assert set(mapping) == modes
+    assert {branch["$ref"] for branch in vxlan_schema["oneOf"]} == set(mapping.values())
+    for mode, reference in mapping.items():
+        branch = schema["$defs"][reference.removeprefix("#/$defs/")]
+        assert branch["properties"]["mode"]["const"] == mode
+        assert branch["additionalProperties"] is False
+
+
 def test_mode_specific_fields():
     l2 = parsed()
     anycast = parsed(vrf="TENANT", ipv4_gw="192.0.2.1/24")

@@ -16,6 +16,8 @@ from typing import Annotated, Literal
 from annotated_types import Ge, Gt, Le, Lt
 from pydantic import AfterValidator, BaseModel, Field, PlainSerializer, StringConstraints, TypeAdapter
 
+from cnaas_nms.db.device import Device
+
 type BuiltInInterfaceClass = Literal[
     "custom",
     "downlink",
@@ -74,6 +76,16 @@ type AccessListName = Annotated[str, StringConstraints(pattern=ACCESS_LIST_NAME_
 
 HOSTNAME_REGEX = r"^([a-zA-Z0-9-]{1,63})(\.[a-zA-Z-][a-zA-Z0-9-]{0,62})*$"
 type HostName = Annotated[str, StringConstraints(pattern=HOSTNAME_REGEX, max_length=253), Field(description="Hostname")]
+
+
+def validate_device_hostname(hostname: str) -> str:
+    if not Device.valid_hostname(hostname):
+        raise ValueError("Invalid device hostname")
+    return hostname
+
+
+type DeviceHostname = Annotated[str, AfterValidator(validate_device_hostname)]
+
 
 DOMAIN_NAME_REGEX = r"^([a-zA-Z0-9-]{1,63})(\.[a-zA-Z0-9-]{1,63})+$"
 type DomainName = Annotated[
